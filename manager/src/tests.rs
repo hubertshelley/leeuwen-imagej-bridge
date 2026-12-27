@@ -8,7 +8,7 @@ fn sample(state: State) -> Manager {
         id:"fiji.auto_threshold".into(),name:"Fiji Auto Threshold".into(),version:"1.18.0".into(),route:"处理 → 阈值与分割 → Fiji · 自动阈值".into(),
         formats:"单帧 Gray8 / Gray16 · 最大 128 MiB · 支持预览与矩形 ROI".into(),license:"GPL-3.0-or-later".into(),official_site:"https://sites.imagej.net/Fiji/".into(),methods:vec!["Otsu".into(),"Triangle".into(),"Mean".into(),"Yen".into()],
         java: 17, state,keywords:vec!["大津法".into()],
-        directory: "~/.leeuwen-images/plugins/provider-data/leeuwen.imagej-bridge/extensions/fiji.auto_threshold/1.18.0".into(),
+        directory: "~/.leeuwen-images/plugins/plugin-data/leeuwen.imagej-bridge/extensions/fiji.auto_threshold/1.18.0".into(),
         plugin: "Auto_Threshold-1.18.0.jar".into(), runtime: "ij-1.54p.jar".into(),
     });
     m.reset_source();
@@ -105,12 +105,27 @@ fn actions_and_layout() {
     ));
 }
 #[test]
-#[ignore = "requires built provider and BRIDGE_OFFLINE fixture"]
+#[ignore = "requires built plugin and BRIDGE_OFFLINE fixture"]
 fn real_backend_lifecycle() {
     let tmp = tempfile::tempdir().unwrap();
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/plugin");
-    for f in ["bridge.jar", "manifest.json"] {
+    for f in ["bridge", "bridge.jar", "manifest.json"] {
         std::fs::copy(src.join(f), tmp.path().join(f)).unwrap();
+    }
+    fn copy_bundle(src: &std::path::Path, dst: &std::path::Path) {
+        std::fs::create_dir_all(dst).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let to = dst.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_bundle(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    for name in ["lib", "runtime"] {
+        copy_bundle(&src.join(name), &tmp.path().join(name));
     }
     let mut rt = runtime(Manager::new(tmp.path().to_owned()));
     rt.layout(SIZE);
@@ -125,7 +140,7 @@ fn real_backend_lifecycle() {
     );
     rt.event(Event::Escape);
     rt.layout(SIZE);
-    assert!(!tmp.path().join("provider-data").exists());
+    assert!(!tmp.path().join("plugin-data").exists());
     for term in [
         "平方根",
         "SQRT",
@@ -163,7 +178,7 @@ fn real_backend_lifecycle() {
     );
     rt.event(Event::Escape);
     rt.layout(SIZE);
-    assert!(!tmp.path().join("provider-data").exists());
+    assert!(!tmp.path().join("plugin-data").exists());
     click(&mut rt, "review");
     wait(&mut rt);
     let p = Point { x: 300., y: 260. };

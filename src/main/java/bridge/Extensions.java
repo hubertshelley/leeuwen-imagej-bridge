@@ -15,9 +15,10 @@ import static java.nio.file.StandardCopyOption.*;
 final class Extensions {
     static final String KEY = "fiji.auto_threshold";
     private static final Path ROOT = location();
-    // Provider data is not part of the installed SDK package. Host removal or
+    // Plugin data is not part of the installed SDK package. Host removal or
     // replacement of the launcher must never delete the user's extensions.
-    private static final Path DATA = dataRoot();
+    private static final Path LIB = ROOT.resolve("lib");
+    private static final Path DATA = dataRoot(ROOT);
     private static final Path STORE = DATA.resolve("extensions");
     private static final String FIJI = "https://sites.imagej.net/Fiji/";
     private static final String IMAGEJ = "https://repo.maven.apache.org/maven2/net/imagej/ij/1.54p/";
@@ -59,13 +60,17 @@ final class Extensions {
             throw new IOException("菜单或双位深试算与适配目录不一致：" + id);
     }
     private String name() { return filter == null ? "Fiji Auto Threshold" : "ImageJ " + filter.type(); }
-    private static Path dataRoot() {
-        Path pkg = ROOT.getParent();
-        if (pkg != null && pkg.endsWith("installed/leeuwen.imagej-bridge"))
-            return pkg.getParent().getParent().resolve("provider-data/leeuwen.imagej-bridge");
-        return ROOT.resolve("provider-data");
+    private static Path dataRoot(Path root) {
+        Path pkg = root.getParent();
+        boolean installed = pkg != null && pkg.endsWith("installed/leeuwen.imagej-bridge");
+        Path store = installed ? pkg.getParent().getParent() : root;
+        String suffix = installed ? "leeuwen.imagej-bridge" : "";
+        Path data = store.resolve("plugin-data").resolve(suffix);
+        // Older installations keep their existing files in place, without a migration.
+        Path legacy = store.resolve("provider-data").resolve(suffix);
+        return !Files.exists(data, LinkOption.NOFOLLOW_LINKS) && Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)
+                ? legacy : data;
     }
-
     private static Path location() {
         try {
             return Path.of(Extensions.class.getProtectionDomain().getCodeSource().getLocation().toURI())
@@ -73,12 +78,14 @@ final class Extensions {
         } catch (Exception e) { throw new IllegalStateException("Cannot locate Bridge package", e); }
     }
 
-    Path directory() {
-        if (Files.isSymbolicLink(DATA.getParent()) || Files.isSymbolicLink(DATA) || Files.isSymbolicLink(STORE) || Files.isSymbolicLink(base) || Files.isSymbolicLink(active))
+    Path directory() { return directory(DATA); }
+    private Path directory(Path data) {
+        Path store = data.resolve("extensions"), parent = store.resolve(id), dir = parent.resolve(version);
+        if (Files.isSymbolicLink(data.getParent()) || Files.isSymbolicLink(data) || Files.isSymbolicLink(store)
+                || Files.isSymbolicLink(parent) || Files.isSymbolicLink(dir))
             throw new Main.Failure("security_violation", "扩展目录不允许符号链接");
-        return active;
+        return dir;
     }
-
     private static JsonObject resource(String name) throws IOException {
         try (var in = Extensions.class.getResourceAsStream(name)) {
             return Main.JSON.fromJson(new InputStreamReader(in, StandardCharsets.UTF_8), JsonObject.class);
@@ -86,10 +93,14 @@ final class Extensions {
     }
 
     private static JsonObject catalog(Extensions changed, boolean enabled) throws IOException {
+        return buildCatalog(adapter -> adapter == changed ? enabled : adapter.state() == State.ENABLED);
+    }
+    private interface Selection { boolean include(Extensions adapter) throws IOException; }
+    private static JsonObject buildCatalog(Selection selection) throws IOException {
         var m = resource("/manifest.json");
         var contributions = new com.google.gson.JsonArray();
         for (var adapter : ADAPTERS) {
-            if (adapter == changed ? !enabled : adapter.state() != State.ENABLED) continue;
+            if (!selection.include(adapter)) continue;
             var ext = adapter.declaration();
             m.getAsJsonArray("commands").addAll(ext.getAsJsonArray("commands"));
             contributions.addAll(ext.getAsJsonArray("contributes"));
@@ -145,15 +156,16 @@ final class Extensions {
         Path stage = Files.createTempDirectory(base, ".stage-");
         boolean promoted = false;
         try {
-            if (plan.site() != null) {
+            if (plan.site() != null && (filter == null || !plan.bundled())) {
                 var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
                 if (filter == null) fetch(client, stage.resolve(Fiji.PLUGIN), plan.plugin(), 18539, Fiji.PLUGIN_HASH);
-                fetch(client, stage.resolve(Fiji.RUNTIME), plan.runtime(), 2586953, Fiji.RUNTIME_HASH);
-            } else {
-                if (filter == null) {
-                    Fiji.verify(plan.plugins(), plan.jars());
-                    Files.copy(plan.plugins().resolve(Fiji.PLUGIN), stage.resolve(Fiji.PLUGIN), LinkOption.NOFOLLOW_LINKS);
-                } else Fiji.runtime(plan.jars());
+                else fetch(client, stage.resolve(Fiji.RUNTIME), plan.runtime(), 2586953, Fiji.RUNTIME_HASH);
+            } else if (filter == null) {
+                Fiji.verify(plan.plugins(), plan.jars());
+                Files.copy(plan.plugins().resolve(Fiji.PLUGIN), stage.resolve(Fiji.PLUGIN), LinkOption.NOFOLLOW_LINKS);
+            }
+            if (plan.jars() != null) {
+                Fiji.runtime(plan.jars());
                 Files.copy(plan.jars().resolve(Fiji.RUNTIME), stage.resolve(Fiji.RUNTIME), LinkOption.NOFOLLOW_LINKS);
             }
             probe(stage);
@@ -200,7 +212,14 @@ final class Extensions {
         static Plan of(Extensions adapter, String mode, String input) throws IOException {
             if (input.isBlank() || input.codePoints().anyMatch(Character::isISOControl))
                 throw new IllegalArgumentException("请填写有效更新站或选择离线文件");
-            if (mode.equals("--site")) return new Plan(adapter, null, null, Extensions.site(input));
+            if (mode.equals("--site")) {
+                String site = Extensions.site(input);
+                // The standard ImageJ source is packaged. Only the optional Fiji plugin
+                // or an explicitly selected alternative ImageJ site needs a download.
+                Path jars = adapter.filter == null || site.equals(IMAGEJ) ? LIB : null;
+                if (jars != null) Fiji.runtime(jars);
+                return new Plan(adapter, null, jars, site);
+            }
             if (!mode.equals("--offline")) throw new IllegalArgumentException("未指定更新源");
             Path path = Path.of(input).toAbsolutePath().normalize();
             if (Files.isSymbolicLink(path)) throw new IOException("请选择实际文件或目录，不支持符号链接");
@@ -229,13 +248,17 @@ final class Extensions {
             }
             if (selected != null && !selected.equals(plugins.resolve(Fiji.PLUGIN)) && !selected.equals(jars.resolve(Fiji.RUNTIME)))
                 throw new IOException("所选文件不在适配目录中");
+            if (!Files.exists(jars.resolve(Fiji.RUNTIME), LinkOption.NOFOLLOW_LINKS)
+                    && (selected == null || !selected.endsWith(Fiji.RUNTIME))) jars = LIB;
             Fiji.verify(plugins, jars);
             return new Plan(adapter, plugins.toRealPath(), jars.toRealPath(), null);
         }
         String plugin() { return site != null ? site + "plugins/" + Fiji.PLUGIN + "-20230114120435" : plugins.resolve(Fiji.PLUGIN).toString(); }
+        boolean bundled() { return LIB.equals(jars); }
         String runtime() {
-            if (site == null) return jars.resolve(Fiji.RUNTIME).toString();
-            return site.equals(IMAGEJ) ? site + Fiji.RUNTIME : site + "jars/" + Fiji.RUNTIME + "-20250219110715";
+            if (bundled()) return "Bridge 内置  ·  " + Fiji.RUNTIME;
+            if (jars != null) return jars.resolve(Fiji.RUNTIME).toString();
+            return site + "jars/" + Fiji.RUNTIME + "-20250219110715";
         }
         String describe() {
             String first = adapter.filter == null ? "Fiji Auto Threshold 1.18.0  ·  GPL-3.0-or-later\n" + plugin() + "\nSHA-256  " + Fiji.PLUGIN_HASH
@@ -244,7 +267,7 @@ final class Extensions {
                     + "\n\n安装到：" + adapter.directory() + "\n仅核对完整性，不代表发布者签名或许可审查。";
         }
     }
-    // Structured response used only by the provider's native manager, not SDK stdout.
+    // Structured response used only by the plugin's native manager, not SDK stdout.
     private JsonObject managerState() throws IOException {
         JsonObject status = new JsonObject();
         var ext = declaration();
@@ -268,6 +291,31 @@ final class Extensions {
     }
 
     static void manage(String[] args) throws IOException {
+        // Called only by the package installer, before publishing the staged copy.
+        if (args.length == 2 && args[0].equals("restore-catalog")) {
+            Path previous = Path.of(args[1]).toRealPath();
+            Path manifest = previous.resolve("manifest.json");
+            if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS) || Files.size(manifest) > Main.LIMIT)
+                throw new IOException("无效的旧版插件清单");
+            Set<String> ids = new java.util.HashSet<>();
+            try (var reader = Files.newBufferedReader(manifest)) {
+                var old = Main.JSON.fromJson(reader, JsonObject.class);
+                if (!Main.text(resource("/manifest.json"), "id").equals(Main.text(old, "id")))
+                    throw new IOException("旧包标识不匹配");
+                for (var c : old.getAsJsonArray("commands")) ids.add(Main.text(c.getAsJsonObject(), "id"));
+            }
+            Path data = dataRoot(previous);
+            System.out.println(buildCatalog(adapter -> {
+                if (!ids.contains(adapter.id)) return false;
+                try { adapter.probe(adapter.directory(data)); }
+                catch (IOException | Main.Failure unavailable) {
+                    System.err.println("跳过不可用的扩展：" + adapter.id);
+                    return false;
+                }
+                return true;
+            }));
+            return;
+        }
         if (args.length == 2 && args[0].equals("discover")) {
             var path = Path.of(args[1]);
             if (Files.isDirectory(path.resolve("jars"))) path = path.resolve("jars");

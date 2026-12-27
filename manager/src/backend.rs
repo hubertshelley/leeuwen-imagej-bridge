@@ -62,27 +62,18 @@ pub enum Reply {
 // never opens a plugin JAR, edits a manifest or imports the Images SDK host.
 pub fn execute(dir: &Path, id: &str, task: Task) -> Result<Reply, String> {
     let call = |args: &[&str]| -> Result<String, String> {
-        let java = std::env::var_os("JAVA_HOME")
-            .filter(|v| !v.is_empty())
-            .map(|p| {
-                Path::new(&p)
-                    .join("bin")
-                    .join(if cfg!(windows) { "java.exe" } else { "java" })
-            })
-            .unwrap_or_else(|| "java".into());
-        let result = Command::new(java)
-            .args(["-Djava.awt.headless=true", "-Xmx768m", "-jar"])
-            .arg(dir.join("bridge.jar"))
+        // Share the package-local launcher with SDK calls; no PATH or JAVA_HOME fallback.
+        let result = Command::new(dir.join("bridge"))
             .args(args)
             .stdin(Stdio::null())
             .output()
-            .map_err(|_| "未能启动 Java，请检查 Java 17+ 和 JAVA_HOME。".to_owned())?;
+            .map_err(|_| "无法启动内置后端，请重新安装 ImageJ Bridge。".to_owned())?;
         if !result.status.success() {
             let diagnostic = String::from_utf8_lossy(&result.stderr);
             return Err(diagnostic
                 .lines()
                 .find_map(|v| v.strip_prefix("Bridge: "))
-                .unwrap_or("无法运行 Bridge，请检查 Java 17+ 和安装包。 ")
+                .unwrap_or("无法运行内置后端，请重新安装 ImageJ Bridge。")
                 .to_owned());
         }
         String::from_utf8(result.stdout).map_err(|_| "Bridge 返回的内容不是 UTF-8".into())

@@ -11,7 +11,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 JAR = Path(sys.argv[1]).resolve() / 'bridge.jar'
-DATA = (JAR.parents[3]/'provider-data/leeuwen.imagej-bridge' if JAR.parents[1].name=='leeuwen.imagej-bridge' else JAR.parent/'provider-data')
+installed = JAR.parents[1].name == 'leeuwen.imagej-bridge'
+store = JAR.parents[3] if installed else JAR.parent
+suffix = 'leeuwen.imagej-bridge' if installed else ''
+DATA = store/'plugin-data'/suffix
+if not DATA.exists():
+    DATA = store/'provider-data'/suffix
 EXT = DATA / 'extensions/fiji.auto_threshold/1.18.0'
 PLUGIN = EXT / 'Auto_Threshold-1.18.0.jar'
 RUNTIME = EXT / 'ij-1.54p.jar'
@@ -35,13 +40,14 @@ def verify(tmp):
         assert not any(name.startswith(('fiji/', 'ij/')) for name in jar.namelist())
     cp = os.pathsep.join(map(str, [PLUGIN, RUNTIME, tmp]))
     sp.run(['javac', '-cp', cp, '-d', tmp, ROOT/'tests/FijiReference.java'], check=True, timeout=20)
-    cmd = JAVA + ['-jar', JAR]
+    cmd = [JAR.parent/'bridge']
     # Bridge itself remains available even with missing or corrupted extension files.
     isolated = tmp / 'empty bridge'
-    test_ext = isolated / 'provider-data' / EXT.relative_to(DATA)
+    test_ext = isolated / 'plugin-data' / EXT.relative_to(DATA)
     test_ext.mkdir(parents=True)
     (isolated/'manifest.json').write_bytes((JAR.parent/'manifest.json').read_bytes())
     (isolated / 'bridge.jar').write_bytes(JAR.read_bytes())
+    (isolated / 'lib').symlink_to(JAR.parent/'lib', target_is_directory=True)
     (test_ext / RUNTIME.name).write_bytes(RUNTIME.read_bytes())
     for broken in (False, True):
         if broken:

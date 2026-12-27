@@ -152,7 +152,7 @@ impl Manager {
             space("drag").drag_region(true),
         ]);
         if let Some(info) = self.catalog.first() {
-            items.push(text("java", format!("Java {}", info.java)).class("ok"));
+            items.push(text("java", format!("内置 Java {}", info.java)).class("ok"));
         }
         if self.confirm.is_none() {
             items.push(self.button("refresh", "刷新", "quiet"));
@@ -220,6 +220,7 @@ impl Manager {
     fn settings(&self, info: &Info) -> E {
         let mut rows = vec![];
         if info.state == State::Absent {
+            let bundled = info.plugin.is_empty() && !self.offline && !self.custom;
             rows.push(group(
                 "mode",
                 "row",
@@ -228,7 +229,11 @@ impl Manager {
                     space("source-fill"),
                     self.button(
                         "online",
-                        "在线下载",
+                        if info.plugin.is_empty() {
+                            "内置运行库"
+                        } else {
+                            "在线下载"
+                        },
                         if self.offline { "quiet" } else { "selected" },
                     ),
                     self.button(
@@ -263,7 +268,15 @@ impl Manager {
                     "input-row",
                     "row",
                     vec![
-                        text("verified-source", format!("官方源  ·  {host}")).class("ok"),
+                        text(
+                            "verified-source",
+                            if bundled {
+                                "随插件安装  ·  无需联网".into()
+                            } else {
+                                format!("官方源  ·  {host}")
+                            },
+                        )
+                        .class("ok"),
                         space("site-gap"),
                         self.button("custom", "自定义源…", "quiet"),
                     ],
@@ -275,7 +288,9 @@ impl Manager {
                 vec![
                     self.button(
                         "review",
-                        if self.offline {
+                        if bundled {
+                            "离线启用…"
+                        } else if self.offline {
                             "检查并导入…"
                         } else {
                             "下载并安装…"
@@ -284,10 +299,12 @@ impl Manager {
                     ),
                     text(
                         "help",
-                        if self.offline {
-                            "请选择上方列出的原版文件或 Fiji 目录。"
+                        if bundled {
+                            "使用插件内置的 ImageJ 运行库。"
+                        } else if self.offline {
+                            "请选择原版 JAR 或 Fiji 目录。"
                         } else {
-                            "确认清单后才会下载插件和依赖。"
+                            "确认后才下载所选扩展。"
                         },
                     )
                     .class("muted"),
@@ -321,7 +338,7 @@ impl Manager {
                 if src.offline {
                     "导入并启用"
                 } else {
-                    "下载并启用"
+                    "安装并启用"
                 },
             ),
         };
@@ -410,9 +427,9 @@ impl Component for Manager {
                     text(
                         "waiting",
                         if self.pending.is_some() {
-                            "正在检查 Java 和适配目录…"
+                            "正在检查内置运行时和适配目录…"
                         } else {
-                            "未能加载适配目录，请检查 Java 17+ 和 Bridge 安装包后刷新。"
+                            "未能加载适配目录，请检查 Bridge 安装包后刷新。"
                         },
                     )
                     .class("muted"),

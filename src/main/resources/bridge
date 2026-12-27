@@ -1,16 +1,17 @@
 #!/bin/sh
 set -eu
-base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+case "$0" in */*) dir=${0%/*} ;; *) dir=. ;; esac
+base=$(CDPATH= cd -- "${dir:-/}" && pwd -P)
+if [ ! -x "$base/runtime/bin/java" ] || [ ! -f "$base/runtime/lib/modules" ]; then
+    echo 'Bridge: 内置运行时缺失，请重新安装完整的 ImageJ Bridge 插件。' >&2
+    exit 1
+fi
 if [ "$#" -eq 1 ] && [ "$1" = --manage ]; then
     if [ ! -x "$base/bridge-manager" ]; then
-        echo 'ImageJ Bridge: missing native manager; reinstall the complete provider package' >&2
+        echo 'Bridge: 缺少管理器，请重新安装完整的 ImageJ Bridge 插件。' >&2
         exit 1
     fi
     exec "$base/bridge-manager"
 fi
-if [ -n "${JAVA_HOME:-}" ]; then
-    java="$JAVA_HOME/bin/java"
-else
-    java=java
-fi
-exec "$java" -Xmx768m -jar "$base/bridge.jar" "$@"
+unset JAVA_HOME JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS CLASSPATH
+exec "$base/runtime/bin/java" -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Xmx768m -jar "$base/bridge.jar" "$@"
