@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "leeuwen.imagej-bridge",
+  "name": "ImageJ Bridge",
+  "version": "0.1.0",
+  "protocol_major": 1,
+  "delivery": "external_provider",
+  "source": "https://github.com/hubertshelley/leeuwen-imagej-bridge",
+  "license": "NOASSERTION (Bridge); Apache-2.0 (Gson)",
+  "permissions": "运行时只读取提供者私有扩展、交换任务文件；安装扩展须显式确认。",
+  "limitations": "Java 17+。仅暴露已安装并适配的命令，不运行任意宏或 JAR。",
+  "entrypoint": "bridge",
+  "has_manager": true,
+  "capabilities": [
+    "runtime_provider",
+    "image_filter"
+  ],
+  "resources": [],
+  "supported_extensions": [],
+  "commands": [],
+  "contributes": []
+}

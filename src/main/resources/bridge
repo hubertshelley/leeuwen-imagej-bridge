@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+if [ "$#" -eq 1 ] && [ "$1" = --manage ]; then
+    if [ ! -x "$base/bridge-manager" ]; then
+        echo 'ImageJ Bridge: missing native manager; reinstall the complete provider package' >&2
+        exit 1
+    fi
+    exec "$base/bridge-manager"
+fi
+if [ -n "${JAVA_HOME:-}" ]; then
+    java="$JAVA_HOME/bin/java"
+else
+    java=java
+fi
+exec "$java" -Xmx768m -jar "$base/bridge.jar" "$@"
