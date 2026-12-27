@@ -63,11 +63,15 @@ pub enum Reply {
 pub fn execute(dir: &Path, id: &str, task: Task) -> Result<Reply, String> {
     let call = |args: &[&str]| -> Result<String, String> {
         // Share the package-local launcher with SDK calls; no PATH or JAVA_HOME fallback.
-        let result = Command::new(dir.join("bridge"))
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| "无法启动内置后端，请重新安装 ImageJ Bridge。".to_owned())?;
+        let result = Command::new(dir.join(if cfg!(windows) {
+            "bridge.exe"
+        } else {
+            "bridge"
+        }))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| "无法启动内置后端，请重新安装 ImageJ Bridge。".to_owned())?;
         if !result.status.success() {
             let diagnostic = String::from_utf8_lossy(&result.stderr);
             return Err(diagnostic

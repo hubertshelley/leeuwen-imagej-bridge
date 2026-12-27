@@ -12,7 +12,7 @@
 
 ## 构建与使用
 
-完整插件为 `target/plugin`，包含河图管理器、`bridge.jar`、私有 Java 运行时 `runtime/`、Gson 和 ImageJ 1.54p 核心库 `lib/`。按操作系统与 CPU 架构分别构建，整目录安装。SDK、命令行和管理器只调用包内 Java，不读系统 `JAVA_HOME`，不在首次运行时下载环境。现有启动脚本适用于 macOS/Linux。
+完整插件为 `target/plugin`，包含河图管理器、`bridge.jar`、私有 Java 运行时 `runtime/`、Gson 和 ImageJ 1.54p 核心库 `lib/`。按操作系统与 CPU 架构分别构建，整目录安装。SDK、命令行和管理器只调用包内 Java，不读系统 `JAVA_HOME`，不在首次运行时下载环境。macOS/Linux 使用包内启动脚本，Windows 使用同目录原生 `bridge.exe` 透传 SDK 标准输入输出并等待私有 Java 或 `bridge-manager.exe` 退出。Windows 构建时在本仓运行 `cargo build --manifest-path manager/Cargo.toml --release --locked --target-dir target/native` 后运行 `python package.py release`，使用相同架构的完整 JDK 17+。
 
 从源码构建需要 Python 3、完整 JDK 17+（`javac`、`jar`、`jlink`）、Rust 2024 与 `../hetu/crates/hetu` 源码。不需要 Maven。可指定 `JAVA_HOME` 或 `BRIDGE_TOOLS_DIR`（含 `jdk/` 和 `m2/`，独立构建默认 `target/ij-tools`）。构建脚本先读工具缓存、`~/.m2/repository`、`target/deps`，缺失时从 Maven Central 获取固定版本并验证 SHA-256；`CARGO_NET_OFFLINE=true` 禁止下载。构建前请确认 JDK 发行版适用于目标平台，并在分发前审核运行时许可与对应源码要求。
 

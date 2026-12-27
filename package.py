@@ -9,6 +9,7 @@ import sys
 import tempfile
 from urllib.request import urlopen
 
+EXE = '.exe' if os.name == 'nt' else ''
 TARGET = Path('target').resolve()
 TOOLS = Path(os.environ.get('BRIDGE_TOOLS_DIR', TARGET / 'ij-tools')).resolve()
 RES = Path('src/main/resources')
@@ -28,9 +29,9 @@ def jdk_bin():
         if home.returncode == 0:
             candidates.append(Path(home.stdout.strip()) / 'bin')
     for path in candidates:
-        if not all(os.access(path / tool, os.X_OK) for tool in ('javac', 'jar', 'jlink')):
+        if not all(os.access(path / (tool + EXE), os.X_OK) for tool in ('javac', 'jar', 'jlink')):
             continue
-        version = subprocess.run([path / 'jlink', '--version'], capture_output=True, text=True)
+        version = subprocess.run([path / ('jlink' + EXE), '--version'], capture_output=True, text=True)
         major = version.stdout.split('.')[0].strip()
         if version.returncode == 0 and major.isdigit() and int(major) >= 17:
             return path.resolve()
@@ -69,29 +70,37 @@ def build(profile, work):
                '2e1a09961dfb41cee66ddc821b2577a41a072566ce45a49bae69267099741e20', lib)
     classes = work / 'classes'
     classes.mkdir()
-    subprocess.run([jdk / 'javac', '--release', '17', '-encoding', 'UTF-8', '-proc:none',
+    subprocess.run([jdk / ('javac' + EXE), '--release', '17', '-encoding', 'UTF-8', '-proc:none',
                     '-cp', gson, '-d', classes, *sorted(Path('src/main/java').rglob('*.java'))], check=True)
     for resource in RES.glob('*.json'):
         shutil.copy2(resource, classes)
+    if EXE:
+        # The SDK manifest embedded in the jar is also used when rebuilding the catalog.
+        path = classes / 'manifest.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        data['entrypoint'] = 'bridge.exe'
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     # ImageJ stays off the backend classpath: only the verified adapter loads it.
     manifest = work / 'MANIFEST.MF'
     manifest.write_text(f'Main-Class: bridge.Main\nClass-Path: lib/{gson.name}\n\n', encoding='ascii')
-    subprocess.run([jdk / 'jar', '--create', '--file', bundle / 'bridge.jar', '--manifest', manifest,
+    subprocess.run([jdk / ('jar' + EXE), '--create', '--file', bundle / 'bridge.jar', '--manifest', manifest,
                     '-C', classes, '.'], check=True)
     image = work / 'image'
-    subprocess.run([jdk / 'jlink', '--add-modules', MODULES, '--no-header-files', '--no-man-pages',
+    subprocess.run([jdk / ('jlink' + EXE), '--add-modules', MODULES, '--no-header-files', '--no-man-pages',
                     '--strip-debug', '--output', image], check=True)
     # Materialize jlink's internal legal-file links: the SDK store copies regular files only.
     for link in image.rglob('*'):
         if link.is_symlink() and image not in link.resolve(strict=True).parents:
             sys.exit(f'Bridge 运行时包含外部链接：{link.name}')
     shutil.copytree(image, bundle / 'runtime')
-    for source in [RES / 'manifest.json', RES / 'bridge', *RES.glob('THIRD-PARTY*.txt'),
-                   TARGET / 'native' / profile / 'bridge-manager']:
+    native = TARGET / 'native' / profile
+    entry = 'bridge' + EXE
+    for source in [classes / 'manifest.json', (native if EXE else RES) / entry,
+                   *RES.glob('THIRD-PARTY*.txt'), native / ('bridge-manager' + EXE)]:
         shutil.copy2(source, bundle)
-    (bundle / 'bridge').chmod(0o755)
-    result = subprocess.check_output([bundle / 'bridge', 'discover', lib], timeout=30)
-    if json.loads(result) != json.loads((RES / 'imagej-filters.json').read_text()):
+    (bundle / entry).chmod(0o755)
+    result = subprocess.check_output([bundle / entry, 'discover', lib], timeout=30)
+    if json.loads(result) != json.loads((RES / 'imagej-filters.json').read_text(encoding='utf-8')):
         sys.exit('Bridge 内置 ImageJ 试算结果与适配目录不一致。')
     out = TARGET / 'plugin'
     out.mkdir(exist_ok=True)

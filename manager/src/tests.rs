@@ -109,7 +109,15 @@ fn actions_and_layout() {
 fn real_backend_lifecycle() {
     let tmp = tempfile::tempdir().unwrap();
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/plugin");
-    for f in ["bridge", "bridge.jar", "manifest.json"] {
+    for f in [
+        if cfg!(windows) {
+            "bridge.exe"
+        } else {
+            "bridge"
+        },
+        "bridge.jar",
+        "manifest.json",
+    ] {
         std::fs::copy(src.join(f), tmp.path().join(f)).unwrap();
     }
     fn copy_bundle(src: &std::path::Path, dst: &std::path::Path) {
