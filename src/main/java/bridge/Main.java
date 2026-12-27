@@ -76,10 +76,7 @@ public final class Main {
         JsonElement result = null;
         Failure error = null;
         try {
-            result = switch (text(payload, "command_id")) {
-                case "fiji.auto_threshold" -> Threshold.apply(payload, job, Extensions.directory());
-                default -> throw new Failure("unsupported", "未适配该扩展");
-            };
+            result = Threshold.apply(payload, job, Extensions.find(text(payload, "command_id")));
         } catch (Failure e) {
             error = e;
         } catch (IOException e) {

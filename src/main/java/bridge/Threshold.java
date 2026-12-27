@@ -14,13 +14,15 @@ final class Threshold {
         if (!ok) throw new Failure("invalid_input", "图像元数据、参数或选区无效");
     }
 
-    static JsonObject apply(JsonObject req, Job job, Path home) throws IOException {
+    static JsonObject apply(JsonObject req, Job job, Extensions adapter) throws IOException {
+        Path home = adapter.directory();
+        AutoFilter filter = adapter.filter;
         job.check();
         text(req, "task_id");
         JsonObject params = req.has("params") ? req.getAsJsonObject("params") : new JsonObject();
         require(Set.of("method").containsAll(params.keySet()));
-        String method = params.has("method") ? text(params, "method") : "Otsu";
-        require(Set.of("Otsu", "Triangle", "Mean", "Yen").contains(method));
+        String method = params.has("method") ? text(params, "method") : (filter == null ? "Otsu" : filter.args().get(0));
+        require(filter == null ? Set.of("Otsu", "Triangle", "Mean", "Yen").contains(method) : filter.args().contains(method));
         JsonArray artifacts = req.getAsJsonArray("artifacts");
         require(artifacts.size() == 1);
         JsonObject input = artifacts.get(0).getAsJsonObject();
@@ -67,7 +69,9 @@ final class Threshold {
             if (plane instanceof byte[] p) raw.get(p, y * width, width);
             else raw.asShortBuffer().get((short[]) plane, y * width, width);
         }
-        int threshold = Fiji.execute(home, width, height, plane, method);
+        Integer threshold = null;
+        if (filter == null) threshold = Fiji.execute(home, width, height, plane, method);
+        else filter.execute(home, width, height, plane, method);
         for (int y = 0; y < height; y++) {
             job.check();
             raw.position(((y + r[1]) * w + r[0]) * bpp);
@@ -82,16 +86,16 @@ final class Threshold {
         output.addProperty("sha256", Fiji.sha(bytes));
         output.add("frame", meta);
         JsonObject details = new JsonObject();
-        details.addProperty("plugin", Fiji.ENTRY);
-        details.addProperty("plugin_sha256", Fiji.PLUGIN_HASH);
+        details.addProperty("plugin", filter == null ? Fiji.ENTRY : filter.type());
+        details.addProperty("plugin_sha256", filter == null ? Fiji.PLUGIN_HASH : Fiji.RUNTIME_HASH);
         details.addProperty("method", method);
-        details.addProperty("threshold", threshold);
+        if (threshold != null) details.addProperty("threshold", threshold);
         JsonObject result = new JsonObject();
         JsonArray files = new JsonArray();
         files.add(output);
         result.add("artifacts", files);
         result.add("metadata", details);
-        result.addProperty("summary", "Fiji Auto Threshold · " + method + " · 阈值 " + threshold);
+        result.addProperty("summary", filter != null ? "ImageJ " + filter.type() + " · " + method : "Fiji Auto Threshold · " + method + " · 阈值 " + threshold);
         job.check();
         Path dest = dir.resolve("output.raw");
         try (var sink = Files.newOutputStream(dest, StandardOpenOption.CREATE_NEW)) {

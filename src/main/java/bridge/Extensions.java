@@ -19,8 +19,46 @@ final class Extensions {
     // replacement of the launcher must never delete the user's extensions.
     private static final Path DATA = dataRoot();
     private static final Path STORE = DATA.resolve("extensions");
-    private static final Path BASE = STORE.resolve(KEY);
-    private static final Path ACTIVE = BASE.resolve("1.18.0");
+    private static final String FIJI = "https://sites.imagej.net/Fiji/";
+    private static final String IMAGEJ = "https://repo.maven.apache.org/maven2/net/imagej/ij/1.54p/";
+    private static final java.util.List<Extensions> ADAPTERS = adapters();
+    private static java.util.List<Extensions> adapters() {
+        var result = new java.util.ArrayList<Extensions>();
+        result.add(new Extensions(KEY, null));
+        try (var in = Extensions.class.getResourceAsStream("/imagej-filters.json")) {
+            var filters = Main.JSON.fromJson(new InputStreamReader(in, StandardCharsets.UTF_8), AutoFilter[].class);
+            for (var filter : filters) result.add(new Extensions(filter.id(), filter));
+        } catch (IOException error) { throw new java.io.UncheckedIOException(error); }
+        return java.util.List.copyOf(result);
+    }
+    final String id;
+    final AutoFilter filter;
+    private final String version;
+    private final Path base, active;
+    private Extensions(String id, AutoFilter filter) {
+        this.id = id;
+        this.filter = filter;
+        this.version = filter == null ? "1.18.0" : "1.54p";
+        this.base = STORE.resolve(id);
+        this.active = base.resolve(version);
+    }
+    static Extensions find(String id) {
+        return ADAPTERS.stream().filter(a -> a.id.equals(id)).findFirst()
+                .orElseThrow(() -> new Main.Failure("unsupported", "未适配该扩展"));
+    }
+    private String official() { return filter == null ? FIJI : IMAGEJ; }
+    private JsonObject declaration() throws IOException {
+        return filter == null ? resource("/auto-threshold.json") : filter.declaration(id);
+    }
+    private void verify(Path path) {
+        if (filter == null) Fiji.verify(path); else Fiji.runtime(path);
+    }
+    private void probe(Path path) throws IOException {
+        verify(path);
+        if (filter != null && !AutoFilter.discover(path).contains(filter))
+            throw new IOException("菜单或双位深试算与适配目录不一致：" + id);
+    }
+    private String name() { return filter == null ? "Fiji Auto Threshold" : "ImageJ " + filter.type(); }
     private static Path dataRoot() {
         Path pkg = ROOT.getParent();
         if (pkg != null && pkg.endsWith("installed/leeuwen.imagej-bridge"))
@@ -35,10 +73,10 @@ final class Extensions {
         } catch (Exception e) { throw new IllegalStateException("Cannot locate Bridge package", e); }
     }
 
-    static Path directory() {
-        if (Files.isSymbolicLink(DATA.getParent()) || Files.isSymbolicLink(DATA) || Files.isSymbolicLink(STORE) || Files.isSymbolicLink(BASE) || Files.isSymbolicLink(ACTIVE))
+    Path directory() {
+        if (Files.isSymbolicLink(DATA.getParent()) || Files.isSymbolicLink(DATA) || Files.isSymbolicLink(STORE) || Files.isSymbolicLink(base) || Files.isSymbolicLink(active))
             throw new Main.Failure("security_violation", "扩展目录不允许符号链接");
-        return ACTIVE;
+        return active;
     }
 
     private static JsonObject resource(String name) throws IOException {
@@ -47,44 +85,37 @@ final class Extensions {
         }
     }
 
-    private static JsonObject catalog(boolean installed) throws IOException {
+    private static JsonObject catalog(Extensions changed, boolean enabled) throws IOException {
         var m = resource("/manifest.json");
-        if (installed) {
-            var ext = resource("/auto-threshold.json");
-            m.add("commands", ext.get("commands"));
-            m.add("contributes", ext.get("contributes"));
+        var contributions = new com.google.gson.JsonArray();
+        for (var adapter : ADAPTERS) {
+            if (adapter == changed ? !enabled : adapter.state() != State.ENABLED) continue;
+            var ext = adapter.declaration();
+            m.getAsJsonArray("commands").addAll(ext.getAsJsonArray("commands"));
+            contributions.addAll(ext.getAsJsonArray("contributes"));
         }
+        if (!contributions.isEmpty()) m.add("contributes", contributions);
         return m;
     }
-
-    static JsonObject manifest() throws IOException {
-        if (!Files.isDirectory(directory()) || !published()) return catalog(false);
-        try {
-            Fiji.verify(directory());
-            return catalog(true);
-        } catch (Main.Failure unavailable) {
-            System.err.println(unavailable.getMessage());
-            return catalog(false);
-        }
-    }
+    static JsonObject manifest() throws IOException { return catalog(null, false); }
 
     // Read only the enabled ids, never executable paths or metadata, from the
     // atomic SDK catalog. Actual command declarations come from this binary.
-    private static boolean published() throws IOException {
+    private boolean published() throws IOException {
         Path path = ROOT.resolve("manifest.json");
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false;
         try (var reader = Files.newBufferedReader(path)) {
             var m = Main.JSON.fromJson(reader, JsonObject.class);
             for (var cmd : m.getAsJsonArray("commands"))
-                if (KEY.equals(Main.text(cmd.getAsJsonObject(), "id"))) return true;
+                if (id.equals(Main.text(cmd.getAsJsonObject(), "id"))) return true;
             return false;
         }
     }
 
-    private static void publish(boolean enabled) throws IOException {
+    private void publish(boolean enabled) throws IOException {
         Path tmp = Files.createTempFile(ROOT, ".catalog-", ".tmp");
         try {
-            Files.writeString(tmp, Main.JSON.toJson(catalog(enabled)) + "\n");
+            Files.writeString(tmp, Main.JSON.toJson(catalog(this, enabled)) + "\n");
             Files.move(tmp, ROOT.resolve("manifest.json"), ATOMIC_MOVE, REPLACE_EXISTING);
         } finally { Files.deleteIfExists(tmp); }
     }
@@ -108,41 +139,43 @@ final class Extensions {
         Files.deleteIfExists(dir);
     }
 
-    private static void install(Plan plan) throws IOException, InterruptedException {
+    private void install(Plan plan) throws IOException, InterruptedException {
         directory();
-        Files.createDirectories(BASE);
-        Path stage = Files.createTempDirectory(BASE, ".stage-");
+        Files.createDirectories(base);
+        Path stage = Files.createTempDirectory(base, ".stage-");
         boolean promoted = false;
         try {
-            Path source = plan.source();
-            if (source == null) {
+            if (plan.site() != null) {
                 var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-                fetch(client, stage.resolve(Fiji.PLUGIN), plan.plugin(), 18539, Fiji.PLUGIN_HASH);
+                if (filter == null) fetch(client, stage.resolve(Fiji.PLUGIN), plan.plugin(), 18539, Fiji.PLUGIN_HASH);
                 fetch(client, stage.resolve(Fiji.RUNTIME), plan.runtime(), 2586953, Fiji.RUNTIME_HASH);
             } else {
-                Fiji.verify(source);
-                for (String name : new String[]{Fiji.PLUGIN, Fiji.RUNTIME}) Files.copy(source.resolve(name), stage.resolve(name));
+                if (filter == null) {
+                    Fiji.verify(plan.plugins(), plan.jars());
+                    Files.copy(plan.plugins().resolve(Fiji.PLUGIN), stage.resolve(Fiji.PLUGIN), LinkOption.NOFOLLOW_LINKS);
+                } else Fiji.runtime(plan.jars());
+                Files.copy(plan.jars().resolve(Fiji.RUNTIME), stage.resolve(Fiji.RUNTIME), LinkOption.NOFOLLOW_LINKS);
             }
-            Fiji.verify(stage);
-            if (Files.exists(ACTIVE)) {
-                Fiji.verify(directory());
+            probe(stage);
+            if (Files.exists(active)) {
+                probe(directory());
                 publish(true);
                 return;
             }
-            Files.move(stage, ACTIVE, ATOMIC_MOVE);
+            Files.move(stage, active, ATOMIC_MOVE);
             promoted = true;
             try { publish(true); }
-            catch (IOException e) { Files.move(ACTIVE, stage, ATOMIC_MOVE); promoted = false; throw e; }
+            catch (IOException | RuntimeException e) { Files.move(active, stage, ATOMIC_MOVE); promoted = false; throw e; }
         } finally { if (!promoted) clearFiles(stage); }
     }
 
-    private static void remove() throws IOException {
+    private void remove() throws IOException {
         directory();
-        if (!Files.exists(ACTIVE)) { publish(false); return; }
-        Path backup = BASE.resolve(".remove-" + java.util.UUID.randomUUID());
-        Files.move(ACTIVE, backup, ATOMIC_MOVE);
+        if (!Files.exists(active)) { publish(false); return; }
+        Path backup = base.resolve(".remove-" + java.util.UUID.randomUUID());
+        Files.move(active, backup, ATOMIC_MOVE);
         try { publish(false); }
-        catch (IOException e) { Files.move(backup, ACTIVE, ATOMIC_MOVE); throw e; }
+        catch (IOException | RuntimeException e) { Files.move(backup, active, ATOMIC_MOVE); throw e; }
         clearFiles(backup);
     }
 
@@ -156,72 +189,128 @@ final class Extensions {
 
     enum State { ABSENT, DISABLED, ENABLED, INVALID }
 
-    static State state() throws IOException {
+    State state() throws IOException {
         if (!Files.isDirectory(directory())) return State.ABSENT;
-        try { Fiji.verify(directory()); }
+        try { verify(directory()); }
         catch (Main.Failure e) { return State.INVALID; }
         return published() ? State.ENABLED : State.DISABLED;
     }
 
-    record Plan(Path source, String site) {
-        static Plan of(String mode, String input) throws IOException {
-            if (input.isBlank()) throw new IllegalArgumentException("请填写更新站或选择离线目录");
-            if (mode.equals("--site")) return new Plan(null, Extensions.site(input));
-            if (mode.equals("--offline")) {
-                Path dir = Path.of(input).toRealPath();
-                if (!Files.isDirectory(dir)) throw new IOException("请选择离线目录");
-                return new Plan(dir, null);
+    record Plan(Extensions adapter, Path plugins, Path jars, String site) {
+        static Plan of(Extensions adapter, String mode, String input) throws IOException {
+            if (input.isBlank() || input.codePoints().anyMatch(Character::isISOControl))
+                throw new IllegalArgumentException("请填写有效更新站或选择离线文件");
+            if (mode.equals("--site")) return new Plan(adapter, null, null, Extensions.site(input));
+            if (!mode.equals("--offline")) throw new IllegalArgumentException("未指定更新源");
+            Path path = Path.of(input).toAbsolutePath().normalize();
+            if (Files.isSymbolicLink(path)) throw new IOException("请选择实际文件或目录，不支持符号链接");
+            Path selected = null;
+            if (!Files.isDirectory(path)) {
+                String name = path.getFileName().toString();
+                if (!name.equals(Fiji.PLUGIN) && !name.equals(Fiji.RUNTIME))
+                    throw new IOException("未适配该文件，请选 " + Fiji.PLUGIN + " 或 " + Fiji.RUNTIME);
+                selected = path;
+                path = path.getParent();
             }
-            throw new IllegalArgumentException("未指定更新源");
+            if (adapter.filter != null) {
+                if (selected != null && !selected.endsWith(Fiji.RUNTIME)) throw new IOException("此命令只需 " + Fiji.RUNTIME);
+                Path jars = selected == null && Files.isDirectory(path.resolve("jars")) ? path.resolve("jars") : path;
+                Fiji.runtime(jars);
+                return new Plan(adapter, null, jars.toRealPath(), null);
+            }
+            Path plugins = path, jars = path;
+            // Accept flat bundles and an explicitly selected Fiji tree, never walk unrelated files.
+            if (!(Files.exists(path.resolve(Fiji.PLUGIN)) && Files.exists(path.resolve(Fiji.RUNTIME)))) {
+                Path root = path.endsWith("plugins") || path.endsWith("jars") ? path.getParent() : path;
+                if (Files.isDirectory(root.resolve("plugins")) || Files.isDirectory(root.resolve("jars"))) {
+                    plugins = root.resolve("plugins");
+                    jars = root.resolve("jars");
+                }
+            }
+            if (selected != null && !selected.equals(plugins.resolve(Fiji.PLUGIN)) && !selected.equals(jars.resolve(Fiji.RUNTIME)))
+                throw new IOException("所选文件不在适配目录中");
+            Fiji.verify(plugins, jars);
+            return new Plan(adapter, plugins.toRealPath(), jars.toRealPath(), null);
         }
-        String plugin() { return source == null ? site + "plugins/" + Fiji.PLUGIN + "-20230114120435" : source.resolve(Fiji.PLUGIN).toString(); }
-        String runtime() { return source == null ? site + "jars/" + Fiji.RUNTIME + "-20250219110715" : source.resolve(Fiji.RUNTIME).toString(); }
+        String plugin() { return site != null ? site + "plugins/" + Fiji.PLUGIN + "-20230114120435" : plugins.resolve(Fiji.PLUGIN).toString(); }
+        String runtime() {
+            if (site == null) return jars.resolve(Fiji.RUNTIME).toString();
+            return site.equals(IMAGEJ) ? site + Fiji.RUNTIME : site + "jars/" + Fiji.RUNTIME + "-20250219110715";
+        }
         String describe() {
-            return "Fiji Auto Threshold 1.18.0  ·  GPL-3.0-or-later\n" + plugin() + "\nSHA-256  " + Fiji.PLUGIN_HASH
-                    + "\n\n依赖：ImageJ 1.54p  ·  公有领域（上游声明）\n" + runtime() + "\nSHA-256  " + Fiji.RUNTIME_HASH
-                    + "\n\n安装到：" + directory() + "\n仅核对完整性，不代表发布者签名或许可审查。";
+            String first = adapter.filter == null ? "Fiji Auto Threshold 1.18.0  ·  GPL-3.0-or-later\n" + plugin() + "\nSHA-256  " + Fiji.PLUGIN_HASH
+                    : adapter.name() + " · 安装前验证原版菜单、接口及 Gray8/16 试算";
+            return first + "\n\nImageJ 1.54p  ·  公有领域（上游声明）\n" + runtime() + "\nSHA-256  " + Fiji.RUNTIME_HASH
+                    + "\n\n安装到：" + adapter.directory() + "\n仅核对完整性，不代表发布者签名或许可审查。";
         }
     }
-
     // Structured response used only by the provider's native manager, not SDK stdout.
-    private static JsonObject managerState() throws IOException {
+    private JsonObject managerState() throws IOException {
         JsonObject status = new JsonObject();
+        var ext = declaration();
+        var spec = ext.getAsJsonArray("commands").get(0).getAsJsonObject();
+        if (!id.equals(Main.text(spec, "id"))) throw new IOException("适配声明不匹配");
         status.addProperty("java", Runtime.version().feature());
+        status.addProperty("id", id);
+        status.addProperty("name", name());
+        status.addProperty("version", version);
+        status.addProperty("route", (filter == null ? "处理 → 阈值与分割 → " : "处理 → 滤波 → ") + Main.text(spec, "title"));
+        status.addProperty("official_site", official());
+        status.addProperty("license", filter == null ? "GPL-3.0-or-later" : "公有领域（上游声明）");
+        status.addProperty("formats", "单帧 Gray8 / Gray16 · 最大 128 MiB · 支持预览与矩形 ROI");
+        status.add("methods", spec.getAsJsonArray("params").get(0).getAsJsonObject().getAsJsonObject("kind").get("options"));
         status.addProperty("state", state().name());
         status.addProperty("directory", directory().toString());
-        status.addProperty("plugin", Fiji.PLUGIN);
+        status.addProperty("plugin", filter == null ? Fiji.PLUGIN : "");
         status.addProperty("runtime", Fiji.RUNTIME);
+        status.add("keywords", ext.getAsJsonArray("contributes").get(0).getAsJsonObject().get("keywords"));
         return status;
     }
 
     static void manage(String[] args) throws IOException {
+        if (args.length == 2 && args[0].equals("discover")) {
+            var path = Path.of(args[1]);
+            if (Files.isDirectory(path.resolve("jars"))) path = path.resolve("jars");
+            System.out.println(new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(AutoFilter.discover(path)));
+            return;
+        }
+        // The adapter list is local to the backend, distinct from installed SDK commands.
+        if (Arrays.equals(args, new String[]{"catalog"})) {
+            var adapters = new com.google.gson.JsonArray();
+            for (var adapter : ADAPTERS) adapters.add(adapter.managerState());
+            System.out.println(adapters);
+            return;
+        }
         if (Arrays.equals(args, new String[]{"--manager-state"})) {
-            System.out.println(managerState());
+            System.out.println(find(KEY).managerState());
             return;
         }
         if (Arrays.equals(args, new String[]{"status"})) {
             System.out.println(manifest());
-            System.err.println(KEY + ": " + state().name().toLowerCase(java.util.Locale.ROOT));
+            for (var adapter : ADAPTERS) System.err.println(adapter.id + ": " + adapter.state());
             return;
         }
-        if (args.length < 2 || !KEY.equals(args[1]))
-            throw new IllegalArgumentException("status | plan/install fiji.auto_threshold --site URL|--offline DIR | enable/disable/remove fiji.auto_threshold (changes require --confirm)");
+        if (args.length < 2)
+            throw new IllegalArgumentException("catalog | status | plan/install ID [--site URL|--offline DIR] | enable/disable/remove ID (changes require --confirm)");
+        Extensions adapter = find(args[1]);
         String action = args[0];
         Plan plan = null;
         if (action.equals("plan") || action.equals("install")) {
-            if (args.length != (action.equals("plan") ? 4 : 5)) throw new IllegalArgumentException("请明确指定 --site HTTPS 或 --offline DIR");
-            plan = Plan.of(args[2], args[3]);
+            int length = args.length - (action.equals("install") ? 1 : 0);
+            if (length == 2) plan = Plan.of(adapter, "--site", adapter.official());
+            else if (length == 4) plan = Plan.of(adapter, args[2], args[3]);
+            else throw new IllegalArgumentException("请使用默认官方源、--site HTTPS 或 --offline 文件");
             System.out.println(plan.describe());
             if (action.equals("plan")) return;
         } else if (args.length != 3 || !Set.of("enable", "disable", "remove").contains(action)) {
             throw new IllegalArgumentException("Unknown Bridge operation");
         }
         if (!"--confirm".equals(args[args.length - 1])) throw new IllegalArgumentException("需要 --confirm");
-        change(action, plan);
-        System.out.println(action + ": " + KEY);
+        adapter.change(action, plan);
+        System.out.println(action + ": " + adapter.id);
     }
 
-    static void change(String action, Plan plan) throws IOException {
+    void change(String action, Plan plan) throws IOException {
         directory();
         Files.createDirectories(DATA);
         try (var channel = java.nio.channels.FileChannel.open(DATA.resolve(".manage.lock"),
@@ -230,7 +319,7 @@ final class Extensions {
             if (lock == null) throw new IOException("Another Bridge management operation is running");
             switch (action) {
                 case "install" -> install(plan);
-                case "enable" -> { Fiji.verify(directory()); publish(true); }
+                case "enable" -> { probe(directory()); publish(true); }
                 case "disable" -> publish(false);
                 case "remove" -> remove();
                 default -> throw new IllegalArgumentException("Unknown Bridge operation");

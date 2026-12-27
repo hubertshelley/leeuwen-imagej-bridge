@@ -1,0 +1,67 @@
+[
+  {
+    "type": "Transformer",
+    "title": "水平与垂直翻转",
+    "args": [
+      "fliph",
+      "flipv"
+    ],
+    "keywords": [
+      "水平翻转",
+      "垂直翻转",
+      "镜像",
+      "Flip",
+      "Flip Horizontally",
+      "Flip Vertically"
+    ]
+  },
+  {
+    "type": "ImageMath",
+    "title": "灰度数学变换",
+    "args": [
+      "log",
+      "exp",
+      "sqr",
+      "sqrt"
+    ],
+    "keywords": [
+      "对数",
+      "指数",
+      "平方",
+      "平方根",
+      "开方",
+      "Image Math",
+      "Log",
+      "Exp",
+      "Square",
+      "Square Root"
+    ]
+  },
+  {
+    "type": "Shadows",
+    "title": "方向阴影",
+    "args": [
+      "north",
+      "northeast",
+      "east",
+      "southeast",
+      "south",
+      "southwest",
+      "west",
+      "northwest"
+    ],
+    "keywords": [
+      "阴影",
+      "浮雕",
+      "方向增强",
+      "North",
+      "Northeast",
+      "East",
+      "Southeast",
+      "South",
+      "Southwest",
+      "West",
+      "Northwest"
+    ]
+  }
+]

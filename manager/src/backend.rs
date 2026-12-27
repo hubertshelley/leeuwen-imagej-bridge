@@ -4,8 +4,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-const KEY: &str = "fiji.auto_threshold";
-
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum State {
@@ -18,6 +16,15 @@ pub enum State {
 #[derive(Deserialize, Debug)]
 pub struct Info {
     pub java: u32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub route: String,
+    pub official_site: String,
+    pub license: String,
+    pub formats: String,
+    pub methods: Vec<String>,
+    pub keywords: Vec<String>,
     pub state: State,
     pub directory: String,
     pub plugin: String,
@@ -47,13 +54,13 @@ pub enum Task {
     Remove,
 }
 pub enum Reply {
-    Info(Info),
+    Catalog(Vec<Info>),
     Review(Source, String),
 }
 
 // Only the Bridge backend validates sources and writes the extension store. This UI
 // never opens a plugin JAR, edits a manifest or imports the Images SDK host.
-pub fn execute(dir: &Path, task: Task) -> Result<Reply, String> {
+pub fn execute(dir: &Path, id: &str, task: Task) -> Result<Reply, String> {
     let call = |args: &[&str]| -> Result<String, String> {
         let java = std::env::var_os("JAVA_HOME")
             .filter(|v| !v.is_empty())
@@ -84,7 +91,7 @@ pub fn execute(dir: &Path, task: Task) -> Result<Reply, String> {
         Task::Inspect => (),
         Task::Review(source) => {
             let [mode, value] = source.args();
-            let text = call(&["plan", KEY, mode, value])?;
+            let text = call(&["plan", id, mode, value])?;
             if text.trim().is_empty() {
                 return Err("未收到安装清单".into());
             }
@@ -92,19 +99,19 @@ pub fn execute(dir: &Path, task: Task) -> Result<Reply, String> {
         }
         Task::Install(source) => {
             let [mode, value] = source.args();
-            call(&["install", KEY, mode, value, "--confirm"])?;
+            call(&["install", id, mode, value, "--confirm"])?;
         }
         Task::Enable => {
-            call(&["enable", KEY, "--confirm"])?;
+            call(&["enable", id, "--confirm"])?;
         }
         Task::Disable => {
-            call(&["disable", KEY, "--confirm"])?;
+            call(&["disable", id, "--confirm"])?;
         }
         Task::Remove => {
-            call(&["remove", KEY, "--confirm"])?;
+            call(&["remove", id, "--confirm"])?;
         }
     }
-    serde_json::from_str(&call(&["--manager-state"])?)
-        .map(Reply::Info)
+    serde_json::from_str(&call(&["catalog"])?)
+        .map(Reply::Catalog)
         .map_err(|_| "无法读取扩展状态，请核对 Bridge 版本。".into())
 }

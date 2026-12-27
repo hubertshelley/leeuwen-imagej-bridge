@@ -44,6 +44,9 @@
         "ImageJ",
         "Otsu",
         "Triangle",
+        "Mean",
+        "大津法",
+        "二值化",
         "Yen"
       ],
       "locations": [

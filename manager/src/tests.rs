@@ -4,11 +4,14 @@ use std::time::{Duration, Instant};
 
 fn sample(state: State) -> Manager {
     let mut m = Manager::new(PathBuf::new());
-    m.info = Some(Info {
-        java: 17, state,
+    m.catalog.push(Info {
+        id:"fiji.auto_threshold".into(),name:"Fiji Auto Threshold".into(),version:"1.18.0".into(),route:"处理 → 阈值与分割 → Fiji · 自动阈值".into(),
+        formats:"单帧 Gray8 / Gray16 · 最大 128 MiB · 支持预览与矩形 ROI".into(),license:"GPL-3.0-or-later".into(),official_site:"https://sites.imagej.net/Fiji/".into(),methods:vec!["Otsu".into(),"Triangle".into(),"Mean".into(),"Yen".into()],
+        java: 17, state,keywords:vec!["大津法".into()],
         directory: "~/.leeuwen-images/plugins/provider-data/leeuwen.imagej-bridge/extensions/fiji.auto_threshold/1.18.0".into(),
         plugin: "Auto_Threshold-1.18.0.jar".into(), runtime: "ij-1.54p.jar".into(),
     });
+    m.reset_source();
     m
 }
 fn click(rt: &mut Runtime<Manager>, id: Id) {
@@ -75,6 +78,11 @@ fn actions_and_layout() {
     }
     let mut rt = runtime(sample(State::Absent));
     rt.layout(SIZE);
+    assert_eq!(rt.component_mut().input(), "https://sites.imagej.net/Fiji/");
+    assert!(!rt.nodes().iter().any(|n| n.id == "source"));
+    click(&mut rt, "custom");
+    rt.component_mut()
+        .update(Action::Edit("source", String::new()));
     click(&mut rt, "review");
     assert!(rt.component_mut().error.is_some());
     click(&mut rt, "offline");
@@ -84,9 +92,12 @@ fn actions_and_layout() {
         Some(FileRequest::Open { id: "pick", .. })
     ));
     rt.file_picked("pick", Some(PathBuf::from("folder/plugin.jar")));
-    assert_eq!(rt.component_mut().local, "folder");
+    assert_eq!(rt.component_mut().local, "folder/plugin.jar");
     click(&mut rt, "online");
     assert_eq!(rt.component_mut().input(), "");
+    click(&mut rt, "official");
+    assert_eq!(rt.component_mut().input(), "https://sites.imagej.net/Fiji/");
+    assert!(rt.component_mut().pending.is_none());
     click(&mut rt, "done");
     assert!(matches!(
         rt.take_window_command(),
@@ -106,6 +117,39 @@ fn real_backend_lifecycle() {
     click(&mut rt, "refresh");
     assert!(!rt.close_requested());
     wait(&mut rt);
+    assert_eq!(rt.component_mut().catalog.len(), 4);
+    click(&mut rt, "review");
+    wait(&mut rt);
+    assert!(
+        matches!(&rt.component_mut().confirm,Some(Confirm::Install(src,plan)) if !src.offline && plan.contains("https://sites.imagej.net/Fiji/"))
+    );
+    rt.event(Event::Escape);
+    rt.layout(SIZE);
+    assert!(!tmp.path().join("provider-data").exists());
+    for term in [
+        "平方根",
+        "SQRT",
+        "阴影",
+        "翻转",
+        "大津法",
+        "no-such-adapter",
+    ] {
+        rt.component_mut()
+            .update(Action::Edit("search", term.into()));
+        rt.layout(SIZE);
+        let m = rt.component_mut();
+        if term == "no-such-adapter" {
+            assert!(m.info().is_none());
+            continue;
+        }
+        assert_eq!(m.matches().count(), 1);
+        if term != "大津法" {
+            assert!(m.input().starts_with("https://repo.maven.apache.org/"));
+        }
+    }
+    rt.component_mut()
+        .update(Action::Edit("search", "Otsu".into()));
+    rt.layout(SIZE);
     click(&mut rt, "offline");
     rt.component_mut().update(Action::Edit(
         "source",
@@ -128,9 +172,15 @@ fn real_backend_lifecycle() {
     click(&mut rt, "confirm");
     wait(&mut rt);
     assert_eq!(rt.component_mut().state(), Some(State::Enabled));
+    click(&mut rt, "use");
+    assert!(matches!(
+        rt.take_window_command(),
+        Some(WindowCommand::Close)
+    ));
     click(&mut rt, "toggle");
     wait(&mut rt);
     assert_eq!(rt.component_mut().state(), Some(State::Disabled));
+    assert!(!rt.nodes().iter().any(|n| n.id == "use"));
     click(&mut rt, "toggle");
     wait(&mut rt);
     assert_eq!(rt.component_mut().state(), Some(State::Enabled));
@@ -148,7 +198,17 @@ fn real_backend_lifecycle() {
 fn render() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target");
     for (name, state) in [("empty", State::Absent), ("enabled", State::Enabled)] {
-        let (w, h, p) = native::snapshot(SIZE, runtime(sample(state))).unwrap();
+        let mut m = sample(state);
+        let package = out.join("plugin");
+        if package.join("bridge.jar").is_file() {
+            let Reply::Catalog(mut rows) = backend::execute(&package, "", Task::Inspect).unwrap()
+            else {
+                panic!()
+            };
+            rows[0].state = state;
+            m.set_catalog(rows);
+        }
+        let (w, h, p) = native::snapshot(SIZE, runtime(m)).unwrap();
         image::save_buffer(
             out.join(format!("hetu-manager-{name}.png")),
             &p,
@@ -158,4 +218,20 @@ fn render() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn switching_resets_source() {
+    let mut m = sample(State::Absent);
+    let mut extra = sample(State::Disabled).catalog.remove(0);
+    extra.id = "other".into();
+    extra.official_site = "https://example.org/".into();
+    m.catalog.push(extra);
+    let mut rt = runtime(m);
+    rt.layout(SIZE);
+    click(&mut rt, "next");
+    assert_eq!(rt.component_mut().input(), "https://example.org/");
+    assert!(!rt.nodes().iter().any(|n| matches!(n.id, "use" | "review")));
+    click(&mut rt, "previous");
+    assert_eq!(rt.component_mut().state(), Some(State::Absent));
 }

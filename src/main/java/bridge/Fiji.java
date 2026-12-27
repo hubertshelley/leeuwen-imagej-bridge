@@ -10,7 +10,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import static bridge.Main.Failure;
 
-/** Only these two releases from the Fiji update site are admitted. No classpath scan. */
+/** Only these two releases from the official repositories are admitted. No classpath scan. */
 final class Fiji {
     static final String PLUGIN = "Auto_Threshold-1.18.0.jar";
     static final String RUNTIME = "ij-1.54p.jar";
@@ -38,8 +38,10 @@ final class Fiji {
         }
     }
 
-    static URL[] verify(Path home) {
-        return new URL[] { checked(home, PLUGIN, 18539, PLUGIN_HASH), checked(home, RUNTIME, 2586953, RUNTIME_HASH) };
+    static URL runtime(Path home) { return checked(home, RUNTIME, 2586953, RUNTIME_HASH); }
+    static URL[] verify(Path home) { return verify(home, home); }
+    static URL[] verify(Path plugins, Path jars) {
+        return new URL[] { checked(plugins, PLUGIN, 18539, PLUGIN_HASH), runtime(jars) };
     }
 
     // Auto_Threshold.exec mutates the caller-owned byte[] or short[] in place.

@@ -40,8 +40,11 @@ enum Confirm {
 }
 struct Manager {
     dir: PathBuf,
-    info: Option<Info>,
+    catalog: Vec<Info>,
+    index: usize,
+    query: String,
     online: String,
+    custom: bool,
     local: String,
     offline: bool,
     confirm: Option<Confirm>,
@@ -54,8 +57,11 @@ impl Manager {
     fn new(dir: PathBuf) -> Self {
         Self {
             dir,
-            info: None,
+            catalog: vec![],
+            index: 0,
+            query: String::new(),
             online: String::new(),
+            custom: false,
             local: String::new(),
             offline: false,
             confirm: None,
@@ -69,12 +75,16 @@ impl Manager {
         if self.pending.is_some() {
             return;
         }
+        let id = self.info().map(|v| v.id.clone()).unwrap_or_default();
+        if id.is_empty() && !matches!(task, Task::Inspect) {
+            return;
+        }
         let dir = self.dir.clone();
         let (tx, rx) = mpsc::channel();
         self.error = None;
         self.pending = Some(rx);
         std::thread::spawn(move || {
-            if tx.send(backend::execute(&dir, task)).is_ok() {
+            if tx.send(backend::execute(&dir, &id, task)).is_ok() {
                 native::wake();
             }
         });
@@ -93,7 +103,43 @@ impl Manager {
         }
     }
     fn state(&self) -> Option<State> {
-        self.info.as_ref().map(|i| i.state)
+        self.info().map(|i| i.state)
+    }
+    fn matches(&self) -> impl Iterator<Item = &Info> {
+        let q = self.query.trim().to_lowercase();
+        self.catalog.iter().filter(move |i| {
+            [&i.id, &i.name, &i.route, &i.formats, &i.plugin, &i.runtime]
+                .into_iter()
+                .chain(&i.methods)
+                .chain(&i.keywords)
+                .any(|s| s.to_lowercase().contains(&q))
+        })
+    }
+    fn info(&self) -> Option<&Info> {
+        self.matches().nth(self.index)
+    }
+    fn set_catalog(&mut self, items: Vec<Info>) {
+        let old = self.info().map(|i| i.id.clone());
+        self.catalog = items;
+        let pos = self.matches().position(|i| Some(&i.id) == old.as_ref());
+        self.index = pos.unwrap_or(0);
+        if pos.is_none() {
+            self.reset_source();
+        }
+        if self.catalog.is_empty() {
+            self.error = Some("此版 Bridge 暂无已适配插件".into());
+        }
+    }
+    fn reset_source(&mut self) {
+        self.online = self
+            .info()
+            .map(|i| i.official_site.clone())
+            .unwrap_or_default();
+        self.custom = false;
+        self.local.clear();
+        self.offline = false;
+        self.error = None;
+        self.picker = false;
     }
     fn header(&self) -> E {
         let mut items = Vec::new();
@@ -102,10 +148,10 @@ impl Manager {
         }
         items.extend([
             text("brand", "ImageJ Bridge").class("brand"),
-            text("section", "扩展管理器").class("muted"),
+            text("section", "已适配插件").class("muted"),
             space("drag").drag_region(true),
         ]);
-        if let Some(info) = &self.info {
+        if let Some(info) = self.catalog.first() {
             items.push(text("java", format!("Java {}", info.java)).class("ok"));
         }
         if self.confirm.is_none() {
@@ -113,55 +159,60 @@ impl Manager {
         }
         group("header", "row header", items).drag_region(true)
     }
-    fn overview(&self) -> E {
-        let (status, class) = match self.state() {
-            Some(State::Absent) => ("未安装", "muted"),
-            Some(State::Enabled) => ("●  已启用", "ok"),
-            Some(State::Disabled) => ("已停用", "muted"),
-            Some(State::Invalid) => ("校验失败", "danger"),
-            None if self.error.is_some() => ("运行环境不可用", "danger"),
-            None => ("正在检查…", "muted"),
+    fn overview(&self, info: &Info) -> E {
+        let (status, class) = match info.state {
+            State::Absent => ("可获取 · 未安装", "accent"),
+            State::Enabled => ("●  已启用 · 可使用", "ok"),
+            State::Disabled => ("已安装 · 已停用", "muted"),
+            State::Invalid => ("校验失败 · 不可使用", "danger"),
         };
         let mut lines = vec![
             group(
                 "name-row",
                 "row",
                 vec![
-                    text("title", "Auto Threshold").class("title"),
-                    text("version", "Fiji  /  1.18.0").class("accent"),
+                    text("title", &info.name).class("title"),
+                    text("version", format!("v{}", info.version)).class("accent"),
                     space("fill"),
                     text("status", status).class(class),
                 ],
             ),
             text(
                 "description",
-                "自动阈值分割   ·   Otsu、Triangle、Mean、Yen",
+                format!(
+                    "{}   ·   {}",
+                    info.route.rsplit('→').next().unwrap_or_default().trim(),
+                    short(&info.methods.join(" / "), 53)
+                ),
             ),
-            text(
-                "formats",
-                "单帧 Gray8 / Gray16，最大 128 MiB。支持预览和矩形选区。",
-            )
-            .class("muted"),
+            text("formats", &info.formats).class("muted"),
             text(
                 "license",
-                "依赖 ImageJ 1.54p    /    插件许可 GPL-3.0-or-later    /    分发许可待复核",
+                if info.plugin.is_empty() {
+                    format!("{}   ·   {}   ·   自动适配", info.runtime, info.license)
+                } else {
+                    format!(
+                        "{}  +  {}   ·   {}",
+                        info.plugin, info.runtime, info.license
+                    )
+                },
             )
             .class("muted"),
         ];
-        if let Some(state) = self.state().filter(|s| *s != State::Absent) {
+        if info.state != State::Absent {
             let mut actions = vec![];
-            if state != State::Invalid {
-                actions.push(self.button(
-                    "toggle",
-                    if state == State::Enabled {
-                        "停用"
-                    } else {
-                        "启用"
-                    },
-                    "primary",
-                ));
+            if info.state == State::Enabled {
+                actions.push(self.button("use", "返回 Images 使用", "primary"));
             }
-            actions.push(self.button("remove", "卸载…", "warn"));
+            if info.state != State::Invalid {
+                let (label, style) = if info.state == State::Enabled {
+                    ("停用", "quiet")
+                } else {
+                    ("启用插件", "primary")
+                };
+                actions.push(self.button("toggle", label, style));
+            }
+            actions.extend([space("action-gap"), self.button("remove", "卸载…", "warn")]);
             lines.push(group("actions", "row", actions));
         }
         group("overview", "card", lines)
@@ -173,80 +224,106 @@ impl Manager {
                 "mode",
                 "row",
                 vec![
-                    text("source-label", "安装来源").class("strong"),
+                    text("source-label", "获取方式").class("strong"),
                     space("source-fill"),
                     self.button(
                         "online",
-                        "HTTPS 更新站",
+                        "在线下载",
                         if self.offline { "quiet" } else { "selected" },
                     ),
                     self.button(
                         "offline",
-                        "离线目录",
+                        "本地导入",
                         if self.offline { "selected" } else { "quiet" },
                     ),
                 ],
             ));
-            let mut line = vec![
-                E::input("source", self.input())
+            if self.offline || self.custom {
+                let source = E::input("source", self.input())
                     .placeholder(if self.offline {
-                        "输入包含插件和依赖的目录，或选择其中一个 JAR"
+                        "选择原版 JAR，或输入目录 / Fiji.app 路径"
                     } else {
-                        "输入 HTTPS 更新站地址"
+                        "自定义 HTTPS 更新站地址"
                     })
-                    .disabled(self.pending.is_some()),
-            ];
-            if self.offline {
-                line.push(self.button("browse", "选择 JAR…", "quiet"));
+                    .disabled(self.pending.is_some());
+                let pick = if self.offline {
+                    self.button("browse", "选择 JAR…", "quiet")
+                } else {
+                    self.button("official", "恢复官方源", "quiet")
+                };
+                rows.push(group("input-row", "row", vec![source, pick]));
+            } else {
+                let host = info
+                    .official_site
+                    .trim_start_matches("https://")
+                    .split('/')
+                    .next()
+                    .unwrap_or_default();
+                rows.push(group(
+                    "input-row",
+                    "row",
+                    vec![
+                        text("verified-source", format!("官方源  ·  {host}")).class("ok"),
+                        space("site-gap"),
+                        self.button("custom", "自定义源…", "quiet"),
+                    ],
+                ));
             }
-            rows.push(group("input-row", "row", line));
             rows.push(group(
                 "review-row",
                 "row",
                 vec![
-                    self.button("review", "检查并安装…", "primary"),
-                    text("help", "确认安装清单前不会下载或写入扩展。").class("muted"),
+                    self.button(
+                        "review",
+                        if self.offline {
+                            "检查并导入…"
+                        } else {
+                            "下载并安装…"
+                        },
+                        "primary",
+                    ),
+                    text(
+                        "help",
+                        if self.offline {
+                            "请选择上方列出的原版文件或 Fiji 目录。"
+                        } else {
+                            "确认清单后才会下载插件和依赖。"
+                        },
+                    )
+                    .class("muted"),
                 ],
             ));
         } else {
-            let valid = info.state != State::Invalid;
-            rows.push(
-                text(
-                    "integrity",
-                    if valid {
-                        "SHA-256 校验通过    ·    发布者签名未验证"
-                    } else {
-                        "扩展文件缺失或损坏，请卸载后重新安装。"
-                    },
-                )
-                .class(if valid { "ok" } else { "danger" }),
-            );
-            rows.push(text("plugin", format!("插件文件      {}", info.plugin)));
-            rows.push(text("runtime", format!("运行依赖      {}", info.runtime)));
-            rows.push(
-                text(
-                    "route",
-                    if info.state == State::Enabled {
-                        "工作台入口    处理 → 阈值与分割 → Fiji · 自动阈值"
-                    } else {
-                        "命令未发布到工作台"
-                    },
-                )
-                .class("muted"),
-            );
+            let (message, class) = match info.state {
+                State::Enabled => (format!("使用入口    {}", info.route), "ok"),
+                State::Disabled => ("启用后才能在 Images 使用。".into(), "muted"),
+                _ => ("文件缺失或损坏，请卸载后重新下载或导入。".into(), "danger"),
+            };
+            rows.push(text("route", message).class(class));
+            if info.state != State::Invalid {
+                rows.push(text("integrity", "SHA-256 校验通过 · 未验证发布者签名").class("muted"));
+            }
+            rows.push(text("storage", "扩展存储位置").class("accent"));
+            rows.push(text("path", short(&info.directory, 68)).class("muted"));
         }
-        rows.push(text("storage", "扩展存储位置").class("accent"));
-        rows.push(text("path", short(&info.directory, 76)).class("muted"));
         group("settings", "card", rows)
     }
     fn review(&self, confirm: &Confirm) -> E {
         let (heading, content, yes) = match confirm {
             Confirm::Remove => (
-                "卸载 Auto Threshold？",
+                "卸载当前插件？",
                 "将移除扩展和专用依赖。不会删除 Bridge 或修改图像。",
                 "确认卸载",
             ),
-            Confirm::Install(_, plan) => ("确认安装清单", plan.as_str(), "安装并启用"),
+            Confirm::Install(src, plan) => (
+                "确认安装清单",
+                plan.as_str(),
+                if src.offline {
+                    "导入并启用"
+                } else {
+                    "下载并启用"
+                },
+            ),
         };
         let mut rows = vec![text("heading", heading).class("title")];
         // Each line uses a stable widget ID. Never allow a truncated review to be confirmed.
@@ -297,9 +374,49 @@ impl Component for Manager {
         if let Some(c) = &self.confirm {
             body.push(self.review(c));
         } else {
-            body.push(self.overview());
-            if let Some(info) = &self.info {
-                body.push(self.settings(info));
+            if !self.catalog.is_empty() {
+                let count = self.matches().count();
+                let mut nav = vec![
+                    E::input("search", &self.query)
+                        .placeholder("搜索插件、用途、方法或 ID")
+                        .disabled(self.pending.is_some()),
+                    text(
+                        "catalog-count",
+                        format!(
+                            "{} / {}",
+                            if count == 0 { 0 } else { self.index + 1 },
+                            count
+                        ),
+                    )
+                    .class("accent"),
+                ];
+                if count > 1 {
+                    nav.extend([
+                        self.button("previous", "上一项", "quiet"),
+                        self.button("next", "下一项", "quiet"),
+                    ]);
+                }
+                body.push(group("catalog-nav", "row", nav));
+                if let Some(info) = self.info() {
+                    body.push(self.overview(info));
+                    body.push(self.settings(info));
+                } else {
+                    body.push(
+                        text("no-match", "没有匹配的可适配插件 · 请更换关键词").class("muted"),
+                    );
+                }
+            } else {
+                body.push(
+                    text(
+                        "waiting",
+                        if self.pending.is_some() {
+                            "正在检查 Java 和适配目录…"
+                        } else {
+                            "未能加载适配目录，请检查 Java 17+ 和 Bridge 安装包后刷新。"
+                        },
+                    )
+                    .class("muted"),
+                );
             }
         }
         let (note, class) = if self.pending.is_some() {
@@ -307,7 +424,10 @@ impl Component for Manager {
         } else if let Some(msg) = &self.error {
             (short(msg, 48), "danger")
         } else {
-            ("从工作台打开时，关窗后自动刷新命令。".to_owned(), "muted")
+            (
+                "从 Images 打开时关窗自动刷新；独立启动后请重新打开工作台。".to_owned(),
+                "muted",
+            )
         };
         group(
             "root",
@@ -344,6 +464,28 @@ impl Component for Manager {
             },
             _ if self.confirm.is_some() => (),
             Action::Click("refresh") => self.start(Task::Inspect),
+            Action::Edit("search", s) => {
+                self.query = s;
+                self.index = 0;
+                self.reset_source();
+            }
+            _ if self.info().is_none() => (),
+            Action::Click("use") if self.state() == Some(State::Enabled) => {
+                self.window = Some(WindowCommand::Close)
+            }
+            Action::Click(id @ ("previous" | "next")) if self.matches().count() > 1 => {
+                let n = self.matches().count();
+                self.index = (self.index + if id == "previous" { n - 1 } else { 1 }) % n;
+                self.reset_source();
+            }
+            Action::Click("custom") if !self.offline => self.custom = true,
+            Action::Click("official") if !self.offline => {
+                self.custom = false;
+                if let Some(i) = self.info() {
+                    self.online = i.official_site.clone();
+                    self.error = None;
+                }
+            }
             Action::Click("online" | "offline") => {
                 self.offline = matches!(a, Action::Click("offline"));
                 self.error = None;
@@ -352,7 +494,9 @@ impl Component for Manager {
                 if self.offline {
                     self.local = s;
                 } else {
-                    self.online = s;
+                    if self.custom {
+                        self.online = s;
+                    }
                 }
                 self.error = None;
             }
@@ -388,7 +532,7 @@ impl Component for Manager {
         };
         self.pending = None;
         match result {
-            Ok(Reply::Info(info)) => self.info = Some(info),
+            Ok(Reply::Catalog(items)) => self.set_catalog(items),
             Ok(Reply::Review(src, plan)) => self.confirm = Some(Confirm::Install(src, plan)),
             Err(err) => self.error = Some(err),
         }
@@ -404,10 +548,12 @@ impl Component for Manager {
     }
     fn file_picked(&mut self, id: Id, path: Option<PathBuf>) {
         if id == "pick"
+            && self.offline
+            && self.confirm.is_none()
+            && self.pending.is_none()
             && let Some(file) = path
-            && let Some(parent) = file.parent()
         {
-            self.local = parent.to_string_lossy().into_owned();
+            self.local = file.to_string_lossy().into_owned();
             self.error = None;
         }
     }
@@ -437,8 +583,8 @@ fn package_dir() -> PathBuf {
 fn main() {
     if std::env::var("HETU_HEADLESS").as_deref() == Ok("1") {
         let mut m = Manager::new(package_dir());
-        match backend::execute(&m.dir, Task::Inspect) {
-            Ok(Reply::Info(info)) => m.info = Some(info),
+        match backend::execute(&m.dir, "", Task::Inspect) {
+            Ok(Reply::Catalog(items)) => m.set_catalog(items),
             Err(e) => m.error = Some(e),
             _ => unreachable!(),
         }

@@ -55,36 +55,41 @@ def verify(tmp):
     with sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE) as proc:
         try:
             assert call(proc, 'handshake', {})['payload']['package_id']=='leeuwen.imagej-bridge'
-            spec = call(proc, 'list', {})['payload'][0]
-            assert call(proc, 'describe', {'command_id':spec['id']})['payload']==spec
-            for bpp in (1, 2):
-                for method in spec['params'][0]['kind']['options']:
-                    w, h = 20, 12
-                    data = b''.join(struct.pack('<B' if bpp==1 else '<H', (i*i+7*i+19)%233 + (33000 if bpp==2 else 0)) for i in range(w*h))
-                    for roi in [None, [2, 3, 15, 9]]:
-                        task = Path(tempfile.mkdtemp(dir=tmp))
-                        (task/'input.raw').write_bytes(data)
-                        meta = dict(width=w,height=h,format='gray'+str(bpp*8),color=False,has_alpha=False,microns_per_px=0.107)
-                        art = dict(role='input',kind='raw_frame',path='input.raw',byte_len=len(data),frame=meta,sha256=hashlib.sha256(data).hexdigest())
-                        run = dict(command_id=spec['id'],task_dir=str(task),task_id='t',artifacts=[art],budget_bytes=len(data),roi=roi,params=dict(method=method),preview=bool(roi))
-                        response = call(proc,'run',run)
-                        assert response['ok'], response
-                        result = response['payload']
-                        x,y,x1,y1 = roi or [0,0,w,h]
-                        spans = [(row*w+x)*bpp for row in range(y,y1)]
-                        stride = (x1-x)*bpp
-                        (tmp/'crop').write_bytes(b''.join(data[i:i+stride] for i in spans))
-                        direct = sp.check_output(JAVA+['-cp',cp,'FijiReference',str(x1-x),str(y1-y),tmp/'crop',method,tmp/'reference'],timeout=10)
-                        expected = bytearray(data)
-                        crop = (tmp/'reference').read_bytes()
-                        for row,offset in enumerate(spans):
-                            expected[offset:offset+stride] = crop[row*stride:(row+1)*stride]
-                        output = result['artifacts'][0]
-                        assert output['frame']==meta and output['sha256']==hashlib.sha256(expected).hexdigest()
-                        assert result['metadata']['threshold']==int(direct)
-                        assert (task/output['path']).read_bytes()==expected and (task/'input.raw').read_bytes()==data
-                    print(meta['format'], method, 'full + ROI: byte-identical to Fiji')
-            for override, code in [({'roi':[0,1,99,2]},'invalid_input'), ({'budget_bytes':1},'budget_exceeded'),
+            specs = call(proc, 'list', {})['payload']
+            assert {v['id'] for v in specs} == {'fiji.auto_threshold','ij.math','ij.flip','ij.shadows'}
+            for spec in specs:
+                assert call(proc, 'describe', {'command_id':spec['id']})['payload']==spec
+                for bpp in (1, 2):
+                    for method in spec['params'][0]['kind']['options']:
+                        w, h = 20, 12
+                        data = b''.join(struct.pack('<B' if bpp==1 else '<H', (i*i+7*i+19)%233 + (33000 if bpp==2 else 0)) for i in range(w*h))
+                        for roi in [None, [2, 3, 15, 9]]:
+                            task = Path(tempfile.mkdtemp(dir=tmp))
+                            (task/'input.raw').write_bytes(data)
+                            meta = dict(width=w,height=h,format='gray'+str(bpp*8),color=False,has_alpha=False,microns_per_px=0.107)
+                            art = dict(role='input',kind='raw_frame',path='input.raw',byte_len=len(data),frame=meta,sha256=hashlib.sha256(data).hexdigest())
+                            run = dict(command_id=spec['id'],task_dir=str(task),task_id='t',artifacts=[art],budget_bytes=len(data),roi=roi,params=dict(method=method),preview=bool(roi))
+                            response = call(proc,'run',run)
+                            assert response['ok'], response
+                            result = response['payload']
+                            x,y,x1,y1 = roi or [0,0,w,h]
+                            spans = [(row*w+x)*bpp for row in range(y,y1)]
+                            stride = (x1-x)*bpp
+                            (tmp/'crop').write_bytes(b''.join(data[i:i+stride] for i in spans))
+                            direct = sp.check_output(JAVA+['-cp',cp,'FijiReference',str(x1-x),str(y1-y),tmp/'crop',method,tmp/'reference',spec['id']],timeout=10)
+                            expected = bytearray(data)
+                            crop = (tmp/'reference').read_bytes()
+                            for row,offset in enumerate(spans):
+                                expected[offset:offset+stride] = crop[row*stride:(row+1)*stride]
+                            output = result['artifacts'][0]
+                            assert output['frame']==meta and output['sha256']==hashlib.sha256(expected).hexdigest()
+                            if spec['id']=='fiji.auto_threshold':
+                                assert result['metadata']['threshold']==int(direct)
+                            else:
+                                assert 'threshold' not in result['metadata']
+                            assert (task/output['path']).read_bytes()==expected and (task/'input.raw').read_bytes()==data
+                        print(spec['id'],meta['format'], method, 'full + ROI: byte-identical to reference')
+            for override, code in [({'params':{'method':'macro'}},'invalid_input'), ({'roi':[0,1,99,2]},'invalid_input'), ({'budget_bytes':1},'budget_exceeded'),
                                    ({'artifacts':[dict(art,path='../input.raw')]},'security_violation'),
                                    ({'artifacts':[dict(art,sha256='0'*64)]},'security_violation')]:
                 assert call(proc,'run',dict(run,**override))['error']['code']==code
