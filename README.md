@@ -21,6 +21,7 @@ sh package.sh                 # 本地调试可用 PROFILE=debug sh package.sh
 ```
 
 - 在 Images 主仓下联调：关闭工作台和管理器，在主仓根目录运行 `make build plugins` 安装包括 Bridge 在内的全部项目插件，再运行 `make dev`。点「插件中心 → ImageJ Bridge → 管理扩展」，或在只有一个已启用管理器时点顶部「工具箱 → 添加与管理工具…」。只从已安装目录运行管理器，不在构建目录存放扩展。
+- macOS：从 Images 打开时，管理器以辅助窗口运行，不单列 Dock 图标；直接调用 `bridge --manage` 仍按普通应用启动。
 - `bridge --manage` 只启动同目录的 `bridge-manager` 原生窗口；缺少管理器时明确报错。管理器只调用同包内 `bridge.jar` 的管理命令，不依赖 Images，不解析第三方 JAR。无参数的 SDK 执行入口不会打开窗口。包内不附带第三方 Fiji 扩展。
 - **离线启用**：ImageJ 翻转、数学变换、方向阴影默认使用内置核心库，不需要联网。点击「离线启用…」核对清单后确认。也支持手动选择本地原版运行库或自定义 HTTPS 更新站。
 - **Fiji 自动阈值**：确认后从 [Fiji 官方源](https://sites.imagej.net/Fiji/) 下载扩展本身；本地只需选择 `Auto_Threshold-1.18.0.jar`，缺少配套核心库时使用包内版本。仍支持同目录双 JAR 及标准 Fiji 目录导入，明确提供的文件如有损坏会被拒绝。

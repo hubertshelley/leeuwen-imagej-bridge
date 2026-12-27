@@ -645,6 +645,11 @@ fn main() {
         );
         return;
     }
+    // AppKit chooses the activation policy before the application callback runs.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("LEEUWEN_MANAGER_HOSTED").is_some_and(|v| v == "1") {
+        native::set_accessory_app(true);
+    }
     native::run_app(|| {
         let mut m = Manager::new(package_dir());
         m.start(Task::Inspect);
