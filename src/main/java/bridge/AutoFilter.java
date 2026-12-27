@@ -62,18 +62,31 @@ record AutoFilter(String type, String title, List<String> args, List<String> key
 
     private String className() { return "ij.plugin.filter." + type; }
 
+    private static final Map<String, String> LABELS = Map.ofEntries(
+            Map.entry("fliph", "水平翻转"), Map.entry("flipv", "垂直翻转"),
+            Map.entry("log", "对数"), Map.entry("exp", "指数"),
+            Map.entry("sqr", "平方"), Map.entry("sqrt", "平方根"),
+            Map.entry("north", "北"), Map.entry("northeast", "东北"),
+            Map.entry("east", "东"), Map.entry("southeast", "东南"),
+            Map.entry("south", "南"), Map.entry("southwest", "西南"),
+            Map.entry("west", "西"), Map.entry("northwest", "西北"));
+    String methodLabel(String arg) { return LABELS.getOrDefault(arg, arg); }
+    boolean transform() { return type.equals("Transformer") || type.equals("ImageMath"); }
     JsonObject declaration(String id) {
         String name = "ImageJ · " + title;
         var param = Map.of("key", "method", "label", "操作", "description", type,
                 "kind", Map.of("type", "enum", "options", args, "default", 0));
-        var command = Map.of("id", id, "title", name, "group", "ImageJ / 滤波", "description",
+        var command = Map.of("id", id, "title", name, "group", transform() ? "ImageJ / 变换" : "ImageJ / 滤波", "description",
                 "ImageJ 1.54p · " + type + " · 矩形范围独立处理，范围外不变。",
                 "capability", "image_filter", "input_formats", List.of("gray8", "gray16"),
                 "output_kind", "frame", "supports_roi", true, "supports_preview", true, "params", List.of(param));
         var terms = new LinkedHashSet<>(keywords);
         terms.addAll(args);
-        var contribution = Map.of("command", id, "title", name, "order", 140, "keywords", terms,
-                "locations", List.of("process.filters", "canvas.context", "canvas.roi.context", "toolbar.tools", "inspector.analysis"));
+        var labels = new LinkedHashMap<String, String>();
+        for (var arg : args) labels.put(arg, methodLabel(arg));
+        var contribution = Map.of("command", id, "title", title, "order", 140, "keywords", terms,
+                "option_labels", Map.of("method", labels),
+                "locations", List.of(transform() ? "process.transform" : "process.filters", "canvas.context", "canvas.roi.context", "toolbar.tools", "inspector.analysis"));
         return Main.JSON.toJsonTree(Map.of("commands", List.of(command), "contributes", List.of(contribution))).getAsJsonObject();
     }
 

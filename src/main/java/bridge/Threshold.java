@@ -95,7 +95,7 @@ final class Threshold {
         files.add(output);
         result.add("artifacts", files);
         result.add("metadata", details);
-        result.addProperty("summary", filter != null ? "ImageJ " + filter.type() + " · " + method : "Fiji Auto Threshold · " + method + " · 阈值 " + threshold);
+        result.addProperty("summary", filter != null ? filter.title() + " · " + filter.methodLabel(method) : "Fiji 自动阈值 · " + method + " · 阈值 " + threshold);
         job.check();
         Path dest = dir.resolve("output.raw");
         try (var sink = Files.newOutputStream(dest, StandardOpenOption.CREATE_NEW)) {

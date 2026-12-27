@@ -275,13 +275,19 @@ final class Extensions {
         if (!id.equals(Main.text(spec, "id"))) throw new IOException("适配声明不匹配");
         status.addProperty("java", Runtime.version().feature());
         status.addProperty("id", id);
-        status.addProperty("name", name());
+        String label = Main.text(ext.getAsJsonArray("contributes").get(0).getAsJsonObject(), "title");
+        status.addProperty("name", label);
         status.addProperty("version", version);
-        status.addProperty("route", (filter == null ? "处理 → 阈值与分割 → " : "处理 → 滤波 → ") + Main.text(spec, "title"));
+        status.addProperty("route", (filter == null ? "处理 → 阈值与分割 → " : filter.transform() ? "处理 → 变换 → " : "处理 → 滤波 → ") + label);
         status.addProperty("official_site", official());
         status.addProperty("license", filter == null ? "GPL-3.0-or-later" : "公有领域（上游声明）");
         status.addProperty("formats", "单帧 Gray8 / Gray16 · 最大 128 MiB · 支持预览与矩形 ROI");
-        status.add("methods", spec.getAsJsonArray("params").get(0).getAsJsonObject().getAsJsonObject("kind").get("options"));
+        var methods = new com.google.gson.JsonArray();
+        for (var option : spec.getAsJsonArray("params").get(0).getAsJsonObject().getAsJsonObject("kind").getAsJsonArray("options")) {
+            String value = option.getAsString();
+            methods.add(filter == null ? value : filter.methodLabel(value));
+        }
+        status.add("methods", methods);
         status.addProperty("state", state().name());
         status.addProperty("directory", directory().toString());
         status.addProperty("plugin", filter == null ? Fiji.PLUGIN : "");

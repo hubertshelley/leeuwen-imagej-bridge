@@ -1,28 +1,54 @@
-Container.app { flex-direction: column; background-color: #11141b; color: #edf0f7; font-size: 14px; }
+/* Standalone native window: same Zinc roles as the workbench, no host stylesheet dependency. */
+:root {
+    --background: #09090b;
+    --foreground: #fafafa;
+    --sidebar: #111113;
+    --card: #18181b;
+    --primary: #fafafa;
+    --primary-foreground: #18181b;
+    --secondary: #27272a;
+    --secondary-foreground: #e4e4e7;
+    --muted-foreground: #a1a1aa;
+    --border: #2c2c30;
+    --input: #3f3f46;
+    --ring: #a1a1aa;
+    --destructive: #fda4af;
+    --destructive-surface: #401821;
+    --success: #6ee7b7;
+}
+Container.app { flex-direction: column; background-color: var(--background); color: var(--foreground); font-size: 14px; }
 Container.row { align-items: center; gap: 12px; flex-shrink: 0; }
-Container.header { height: 48px; padding: 0px 18px; background-color: #191c23; border-bottom: 1px solid #30343f; }
+Container.header { height: 48px; padding: 0px 18px; background-color: var(--sidebar); border-bottom: 1px solid var(--border); }
 Container.inset { width: 64px; height: 48px; flex-shrink: 0; }
 Container.space { flex-grow: 1; flex-shrink: 1; min-width: 0px; }
 Container#drag { height: 48px; }
-Container.body { flex-direction: column; flex-grow: 1; flex-shrink: 1; min-height: 0px; padding: 24px 28px; gap: 16px; }
-Container.card { flex-direction: column; flex-shrink: 0; background-color: #1b1f29; border: 1px solid #313747; border-radius: 12px; padding: 22px; gap: 14px; }
-Container.footer { height: 62px; padding: 0px 28px; border-top: 1px solid #30343f; background-color: #191c23; }
+Container.body { flex-direction: column; flex-grow: 1; flex-shrink: 1; min-height: 0px; padding: 16px 24px; gap: 12px; }
+Container.card { flex-direction: column; flex-shrink: 0; background-color: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 18px; gap: 10px; }
+Container.footer { height: 56px; padding: 0px 24px; border-top: 1px solid var(--border); background-color: var(--sidebar); }
 Text { font-size: 14px; flex-shrink: 0; }
-Text.title { font-size: 23px; color: #f2f3fa; }
+Text.title { font-size: 21px; color: var(--foreground); }
 Text.brand { font-size: 16px; }
 Text.strong { font-size: 15px; }
-Text.accent { color: #b8adff; font-size: 13px; }
-Text.muted { color: #a6b0c3; font-size: 13px; }
-Text.detail { font-size: 12px; color: #d2d9e8; }
-Text.ok { color: #70deba; font-size: 13px; }
-Text.danger { color: #ffac9d; font-size: 13px; }
+Text.accent { color: var(--secondary-foreground); font-size: 13px; }
+Text.muted { color: var(--muted-foreground); font-size: 13px; }
+Text.detail { font-size: 12px; color: var(--secondary-foreground); }
+Text.ok { color: var(--success); font-size: 13px; }
+Text.danger { color: var(--destructive); font-size: 13px; }
+Text#version { background-color: var(--secondary); padding: 3px 7px; font-size: 12px; border-radius: 4px; }
+Text#java { color: var(--muted-foreground); font-size: 12px; }
 Text#path, Text#notice { min-width: 0px; flex-shrink: 1; }
-Button { height: 32px; padding: 0px 14px; background-color: #2c3241; color: #e6eaf4; font-size: 13px; border-radius: 7px; flex-shrink: 0; }
-Button.primary { background-color: #7161df; color: #ffffff; }
-Button.selected { color: #cfc7ff; background-color: #39345c; border: 1px solid #655b9a; }
-Button.warn { color: #ffad9f; background-color: #3d292f; }
-Button:hover, Button:focus { background-color: #454d65; }
-Button.primary:hover, Button.primary:focus { background-color: #8875ff; }
-Button.busy { opacity: 0.55; }
-Input { height: 36px; flex-grow: 1; flex-shrink: 1; min-width: 0px; padding: 0px 12px; font-size: 13px; border-radius: 6px; background-color: #11141b; border: 1px solid #424a60; }
-Input:focus { border: 1px solid #a79cff; }
+Button { height: 32px; padding: 0px 14px; background-color: var(--card); border: 1px solid var(--input); color: var(--secondary-foreground); font-size: 13px; border-radius: 4px; flex-shrink: 0; }
+Button:hover, Button:focus { background-color: var(--secondary); color: var(--foreground); border: 1px solid var(--ring); }
+Button.primary { background-color: var(--primary); color: var(--primary-foreground); border: 1px solid var(--primary); }
+Button.primary:hover, Button.primary:focus { background-color: var(--secondary-foreground); color: var(--primary-foreground); }
+Button.selected { color: var(--foreground); background-color: var(--secondary); border: 1px solid var(--ring); }
+Button.warn { color: var(--destructive); background-color: var(--destructive-surface); border: 1px solid var(--destructive-surface); }
+Button.warn:hover, Button.warn:focus { border: 1px solid var(--destructive); }
+Button.busy { opacity: 0.6; }
+Container#catalog-tools { gap: 2px; padding: 3px; background-color: var(--secondary); border-radius: 6px; }
+Container#catalog-tools Button { flex-grow: 1; flex-shrink: 1; width: 140px; padding: 0px 4px; min-width: 0px; border: 0px solid var(--secondary); }
+Container#catalog-tools Button.selected { background-color: var(--background); color: var(--foreground); }
+Container#catalog-tools Button.quiet { background-color: var(--secondary); color: var(--muted-foreground); }
+Container#catalog-tools Button.quiet:hover, Container#catalog-tools Button.quiet:focus { color: var(--foreground); }
+Input { height: 36px; flex-grow: 1; flex-shrink: 1; min-width: 0px; padding: 0px 12px; font-size: 13px; border-radius: 4px; background-color: var(--background); border: 1px solid var(--input); color: var(--foreground); }
+Input:focus { border: 1px solid var(--ring); }

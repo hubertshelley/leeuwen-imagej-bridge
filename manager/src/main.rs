@@ -13,6 +13,7 @@ const SIZE: Size = Size {
     height: 610.,
 };
 type Id = &'static str;
+const TOOLS: [Id; 4] = ["catalog-0", "catalog-1", "catalog-2", "catalog-3"];
 fn group(id: Id, class: Id, children: Vec<E>) -> E {
     E::container(id, children).class(class)
 }
@@ -147,8 +148,8 @@ impl Manager {
             items.push(group("inset", "inset", vec![]));
         }
         items.extend([
-            text("brand", "ImageJ Bridge").class("brand"),
-            text("section", "已适配插件").class("muted"),
+            text("brand", "图像工具").class("brand"),
+            text("section", "Fiji / ImageJ").class("muted"),
             space("drag").drag_region(true),
         ]);
         if let Some(info) = self.catalog.first() {
@@ -181,7 +182,9 @@ impl Manager {
                 "description",
                 format!(
                     "{}   ·   {}",
-                    info.route.rsplit('→').next().unwrap_or_default().trim(),
+                    info.route
+                        .rsplit_once('→')
+                        .map_or(info.route.as_str(), |(path, _)| path.trim()),
                     short(&info.methods.join(" / "), 53)
                 ),
             ),
@@ -208,7 +211,7 @@ impl Manager {
                 let (label, style) = if info.state == State::Enabled {
                     ("停用", "quiet")
                 } else {
-                    ("启用插件", "primary")
+                    ("启用工具", "primary")
                 };
                 actions.push(self.button("toggle", label, style));
             }
@@ -395,31 +398,49 @@ impl Component for Manager {
                 let count = self.matches().count();
                 let mut nav = vec![
                     E::input("search", &self.query)
-                        .placeholder("搜索插件、用途、方法或 ID")
+                        .placeholder("搜索工具、用途或方法")
                         .disabled(self.pending.is_some()),
-                    text(
-                        "catalog-count",
-                        format!(
-                            "{} / {}",
-                            if count == 0 { 0 } else { self.index + 1 },
-                            count
-                        ),
-                    )
-                    .class("accent"),
+                    text("catalog-count", format!("{count} 项工具")).class("muted"),
                 ];
-                if count > 1 {
+                let page_start = self.index / TOOLS.len() * TOOLS.len();
+                if count > TOOLS.len() {
                     nav.extend([
-                        self.button("previous", "上一项", "quiet"),
-                        self.button("next", "下一项", "quiet"),
+                        self.button("previous", "上一页", "quiet"),
+                        self.button("next", "下一页", "quiet"),
                     ]);
                 }
                 body.push(group("catalog-nav", "row", nav));
+                if count > 1 {
+                    let choices = self
+                        .matches()
+                        .skip(page_start)
+                        .zip(TOOLS)
+                        .enumerate()
+                        .map(|(slot, (item, id))| {
+                            let mark = match item.state {
+                                State::Enabled => "●  ",
+                                State::Invalid => "!  ",
+                                _ => "",
+                            };
+                            self.button(
+                                id,
+                                &format!("{mark}{}", short(&item.name, 12)),
+                                if self.index == page_start + slot {
+                                    "selected"
+                                } else {
+                                    "quiet"
+                                },
+                            )
+                        })
+                        .collect();
+                    body.push(group("catalog-tools", "row", choices));
+                }
                 if let Some(info) = self.info() {
                     body.push(self.overview(info));
                     body.push(self.settings(info));
                 } else {
                     body.push(
-                        text("no-match", "没有匹配的可适配插件 · 请更换关键词").class("muted"),
+                        text("no-match", "找不到符合条件的工具，试试其他关键词").class("muted"),
                     );
                 }
             } else {
@@ -442,7 +463,7 @@ impl Component for Manager {
             (short(msg, 48), "danger")
         } else {
             (
-                "从 Images 打开时关窗自动刷新；独立启动后请重新打开工作台。".to_owned(),
+                "关窗后工具箱自动刷新；独立启动时请重新打开 Images。".to_owned(),
                 "muted",
             )
         };
@@ -490,9 +511,19 @@ impl Component for Manager {
             Action::Click("use") if self.state() == Some(State::Enabled) => {
                 self.window = Some(WindowCommand::Close)
             }
-            Action::Click(id @ ("previous" | "next")) if self.matches().count() > 1 => {
-                let n = self.matches().count();
-                self.index = (self.index + if id == "previous" { n - 1 } else { 1 }) % n;
+            Action::Click(id) if TOOLS.contains(&id) => {
+                let slot = TOOLS.iter().position(|&key| key == id).unwrap();
+                let index = self.index / TOOLS.len() * TOOLS.len() + slot;
+                if index != self.index && index < self.matches().count() {
+                    self.index = index;
+                    self.reset_source();
+                }
+            }
+            Action::Click(id @ ("previous" | "next")) if self.matches().count() > TOOLS.len() => {
+                let pages = self.matches().count().div_ceil(TOOLS.len());
+                let page = self.index / TOOLS.len();
+                self.index =
+                    (page + if id == "previous" { pages - 1 } else { 1 }) % pages * TOOLS.len();
                 self.reset_source();
             }
             Action::Click("custom") if !self.offline => self.custom = true,
@@ -617,7 +648,7 @@ fn main() {
     native::run_app(|| {
         let mut m = Manager::new(package_dir());
         m.start(Task::Inspect);
-        native::run("ImageJ Bridge · 扩展管理器".into(), SIZE, runtime(m));
+        native::run("图像工具 · 管理扩展".into(), SIZE, runtime(m));
     });
 }
 #[cfg(test)]

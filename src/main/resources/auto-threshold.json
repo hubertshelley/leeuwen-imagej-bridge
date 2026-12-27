@@ -35,7 +35,7 @@
   "contributes": [
     {
       "command": "fiji.auto_threshold",
-      "title": "Fiji · 自动阈值",
+      "title": "自动阈值 · Fiji",
       "order": 120,
       "keywords": [
         "Fiji",

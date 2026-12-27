@@ -242,11 +242,20 @@ fn switching_resets_source() {
     extra.id = "other".into();
     extra.official_site = "https://example.org/".into();
     m.catalog.push(extra);
+    for i in 2..5 {
+        let mut item = sample(State::Enabled).catalog.remove(0);
+        item.id = format!("example{i}");
+        m.catalog.push(item);
+    }
     let mut rt = runtime(m);
     rt.layout(SIZE);
-    click(&mut rt, "next");
+    click(&mut rt, TOOLS[1]);
     assert_eq!(rt.component_mut().input(), "https://example.org/");
     assert!(!rt.nodes().iter().any(|n| matches!(n.id, "use" | "review")));
+    click(&mut rt, "next");
+    assert_eq!(rt.component_mut().info().unwrap().id, "example4");
+    assert!(!rt.nodes().iter().any(|n| n.id == TOOLS[1]));
     click(&mut rt, "previous");
+    click(&mut rt, TOOLS[0]);
     assert_eq!(rt.component_mut().state(), Some(State::Absent));
 }
