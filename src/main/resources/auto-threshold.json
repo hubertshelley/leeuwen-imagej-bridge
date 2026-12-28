@@ -1,0 +1,61 @@
+{
+  "commands": [
+    {
+      "id": "fiji.auto_threshold",
+      "title": "Fiji · 自动阈值",
+      "group": "Fiji / 分割",
+      "description": "调用 Fiji 原版 Auto Threshold。整图或按矩形独立计算，亮区为白，选区外不变。",
+      "capability": "image_filter",
+      "input_formats": [
+        "gray8",
+        "gray16"
+      ],
+      "output_kind": "frame",
+      "supports_roi": true,
+      "supports_preview": true,
+      "params": [
+        {
+          "key": "method",
+          "label": "阈值方法",
+          "description": "Fiji Auto Threshold method",
+          "kind": {
+            "type": "enum",
+            "options": [
+              "Otsu",
+              "Triangle",
+              "Mean",
+              "Yen"
+            ],
+            "default": 0
+          }
+        }
+      ]
+    }
+  ],
+  "contributes": [
+    {
+      "command": "fiji.auto_threshold",
+      "title": "自动阈值 · Fiji",
+      "order": 120,
+      "keywords": [
+        "Fiji",
+        "Auto Threshold",
+        "自动阈值",
+        "ImageJ",
+        "Otsu",
+        "Triangle",
+        "Mean",
+        "大津法",
+        "二值化",
+        "Yen"
+      ],
+      "locations": [
+        "process.segmentation",
+        "canvas.context",
+        "canvas.roi.context",
+        "toolbar.tools",
+        "inspector.analysis"
+      ]
+    }
+  ]
+}

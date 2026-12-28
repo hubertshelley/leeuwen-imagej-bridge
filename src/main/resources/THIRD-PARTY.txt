@@ -1,0 +1,27 @@
+ImageJ Bridge: third-party components
+
+Included in the platform-specific plugin:
+  runtime/ is a jlink image from the build JDK. See runtime/release and
+  runtime/legal/ for the runtime version and module-specific license notices.
+  For OpenJDK distributions see https://openjdk.org/legal/ and the source
+  matching the exact distribution and build used to create this image.
+
+  lib/gson-2.13.2.jar (Google), Apache License 2.0.
+  https://github.com/google/gson/tree/gson-parent-2.13.2
+  See THIRD-PARTY-Apache-2.0.txt.
+
+  lib/ij-1.54p.jar, ImageJ 1.54p, public domain per upstream metadata.
+  https://imagej.net/ij/disclaimer.html
+  https://repo.maven.apache.org/maven2/net/imagej/ij/1.54p/
+
+Optional, obtained separately only on explicit installation:
+  Fiji Auto Threshold 1.18.0, GPL-3.0-or-later (Fiji developers).
+  https://github.com/fiji/Auto_Threshold
+  https://www.gnu.org/licenses/gpl-3.0.html
+  Upstream catalog: https://sites.imagej.net/Fiji/db.xml.gz
+  Use `./bridge plan fiji.auto_threshold` for the source and hashes.
+
+This inventory is not a grant of rights to the Bridge or an approval to distribute
+combined software. Review source, notices, license compatibility and corresponding
+source obligations before any redistribution. No third-party Fiji extension is
+shipped in the base Bridge package.
